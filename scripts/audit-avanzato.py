@@ -36,7 +36,7 @@ def main():
                 page.evaluate("document.fonts.ready")
                 metrics=page.evaluate("""() => {
                   const n=performance.getEntriesByType('navigation')[0], rs=performance.getEntriesByType('resource');
-                  return {load_ms:Math.round(n.loadEventEnd),dom_ms:Math.round(n.domContentLoadedEventEnd),resource_count:rs.length,transfer_bytes:rs.reduce((a,r)=>a+r.transferSize,0)+n.transferSize,fonts:[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family),title:document.title,description:document.querySelector('meta[name=description]')?.content||'',lang:document.documentElement.lang,cookies:document.cookie,storage_keys:[...Object.keys(localStorage),...Object.keys(sessionStorage)]};
+                  return {load_ms:Math.round(n.loadEventEnd),dom_ms:Math.round(n.domContentLoadedEventEnd),resource_count:rs.length,transfer_bytes:rs.reduce((a,r)=>a+r.transferSize,0)+n.transferSize,font_resources:rs.filter(r=>/\\.(woff2|ttf)(?:[?#]|$)/i.test(r.name)).map(r=>({path:new URL(r.name).pathname,bytes:r.transferSize})),fonts:[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family),title:document.title,description:document.querySelector('meta[name=description]')?.content||'',lang:document.documentElement.lang,cookies:document.cookie,storage_keys:[...Object.keys(localStorage),...Object.keys(sessionStorage)]};
                 }""")
                 page.add_script_tag(path=str(ROOT/"node_modules/axe-core/axe.min.js"))
                 axe=page.evaluate("""async () => {
@@ -45,6 +45,7 @@ def main():
                 }""")
                 report["pages"].append({"page":name,"viewport":width,"axe":axe,"metrics":metrics})
                 if not {"DM Sans","Manrope"}.issubset(set(metrics["fonts"])): errors.append(f"{name} {width}: font locali non caricati")
+                if not any(r["path"].endswith(".woff2") for r in metrics["font_resources"]): errors.append(f"{name} {width}: font WOFF2 non caricati")
                 unsafe=page.locator('a[target="_blank"]').evaluate_all("""links => links.filter(a=>!a.relList.contains("noopener")&&!a.relList.contains("noreferrer")).length""")
                 if unsafe: errors.append(f"{name} {width}: collegamenti target blank senza protezione")
                 if metrics["cookies"] or metrics["storage_keys"]: errors.append(name+": storage o cookie presenti")
