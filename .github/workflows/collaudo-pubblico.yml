@@ -1,0 +1,28 @@
+name: Collaudo pubblico — PREMIUM ELITE
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/collaudo-pubblico.yml'
+      - 'scripts/collaudo-pubblico.py'
+permissions:
+  contents: read
+  pages: read
+jobs:
+  http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Verifica dominio e stato Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/collaudo-pubblico.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: collaudo-pubblico
+          path: collaudo-pubblico.json
+          retention-days: 7
