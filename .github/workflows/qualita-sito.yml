@@ -17,3 +17,20 @@ jobs:
           node-version: '22'
       - run: python -m pip install beautifulsoup4==4.14.3
       - run: python scripts/verifica-sito.py
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.57.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/verifica-browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anteprime-collaudo
+          path: .anteprime-collaudo/*.png
+          include-hidden-files: true
+          retention-days: 7
