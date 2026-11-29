@@ -6,6 +6,7 @@ from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
 from urllib.parse import quote
+from collections import Counter
 from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / ".anteprime-collaudo"
@@ -20,8 +21,9 @@ def main():
     try:
         with sync_playwright() as pw:
             browser=pw.chromium.launch()
-            for name in sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html"):
-                ctx=browser.new_context(viewport={"width":390,"height":844},reduced_motion="reduce")
+            names=sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html")
+            for width,name in [(width,name) for width in (390,1440) for name in names]:
+                ctx=browser.new_context(viewport={"width":width,"height":844},reduced_motion="reduce")
                 page=ctx.new_page()
                 def route(r):
                     if r.request.url.startswith(origin+"/"):
@@ -32,21 +34,24 @@ def main():
                 ctx.route("**/*",route)
                 page.goto(origin+"/"+name,wait_until="load")
                 page.evaluate("document.fonts.ready")
-                page.add_script_tag(path=str(ROOT/"node_modules/axe-core/axe.min.js"))
-                axe=page.evaluate("""async () => {
-                    const r=await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}});
-                    return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),incomplete:r.incomplete.map(v=>({id:v.id,nodes:v.nodes.length}))};
-                }""")
                 metrics=page.evaluate("""() => {
                   const n=performance.getEntriesByType('navigation')[0], rs=performance.getEntriesByType('resource');
                   return {load_ms:Math.round(n.loadEventEnd),dom_ms:Math.round(n.domContentLoadedEventEnd),resource_count:rs.length,transfer_bytes:rs.reduce((a,r)=>a+r.transferSize,0)+n.transferSize,fonts:[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family),title:document.title,description:document.querySelector('meta[name=description]')?.content||'',lang:document.documentElement.lang,cookies:document.cookie,storage_keys:[...Object.keys(localStorage),...Object.keys(sessionStorage)]};
                 }""")
-                report["pages"].append({"page":name,"axe":axe,"metrics":metrics})
+                page.add_script_tag(path=str(ROOT/"node_modules/axe-core/axe.min.js"))
+                axe=page.evaluate("""async () => {
+                    const r=await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}});
+                    return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),incomplete:r.incomplete.map(v=>({id:v.id,nodes:v.nodes.length,targets:v.nodes.map(n=>n.target)}))};
+                }""")
+                report["pages"].append({"page":name,"viewport":width,"axe":axe,"metrics":metrics})
+                if not {"DM Sans","Manrope"}.issubset(set(metrics["fonts"])): errors.append(f"{name} {width}: font locali non caricati")
+                unsafe=page.locator('a[target="_blank"]').evaluate_all("""links => links.filter(a=>!a.relList.contains("noopener")&&!a.relList.contains("noreferrer")).length""")
+                if unsafe: errors.append(f"{name} {width}: collegamenti target blank senza protezione")
                 if metrics["cookies"] or metrics["storage_keys"]: errors.append(name+": storage o cookie presenti")
                 if not metrics["title"] or not metrics["description"] or not metrics["lang"]: errors.append(name+": metadati mancanti")
                 for v in axe["violations"]:
-                    print("ACCESSIBILITA",name,v["id"],v["impact"],len(v["nodes"]))
-                print("RISORSE",name,metrics["resource_count"],metrics["transfer_bytes"],"byte",metrics["load_ms"],"ms")
+                    print("ACCESSIBILITA",name,width,v["id"],v["impact"],len(v["nodes"]))
+                print("RISORSE",name,width,metrics["resource_count"],metrics["transfer_bytes"],"byte",metrics["load_ms"],"ms")
                 ctx.close()
             ctx=browser.new_context()
             for p in OLD:
@@ -60,12 +65,16 @@ def main():
         server.server_close()
     if report["external_requests"]:
         errors.append("Richieste esterne automatiche rilevate")
-    report["errors"]=errors
     report["accessibility_violations"]=sum(len(p["axe"]["violations"]) for p in report["pages"])
+    if report["accessibility_violations"]: errors.append("Violazioni axe rilevate: "+str(report["accessibility_violations"]))
+    for key in ("title","description"):
+        counts=Counter(p["metrics"][key] for p in report["pages"] if p["viewport"]==390)
+        if any(n>1 for n in counts.values()): errors.append("Metadati duplicati: "+key)
+    report["errors"]=errors
     (OUT/"audit-avanzato.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print("AUDIT",len(report["pages"]),"pagine;",len(report["old_urls"]),"URL storici;",len(report["external_requests"]),"richieste esterne;",report["accessibility_violations"],"violazioni axe per pagina/regola")
     for e in errors: print("ERRORE:",e)
-    # Le violazioni axe sono registrate per revisione, non dichiarate conformi.
+    # Le violazioni confermate bloccano il test; gli esiti incompleti richiedono controllo manuale.
     return bool(errors)
 if __name__=="__main__":
     raise SystemExit(main())
