@@ -27,10 +27,14 @@ jobs:
       - run: python -m pip install playwright==1.57.0
       - run: python -m playwright install --with-deps chromium
       - run: python scripts/verifica-browser.py
+      - run: npm install --no-save --package-lock=false axe-core@4.10.3
+      - run: python scripts/audit-avanzato.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: anteprime-collaudo
-          path: .anteprime-collaudo/*.png
+          path: |
+            .anteprime-collaudo/*.png
+            .anteprime-collaudo/audit-avanzato.json
           include-hidden-files: true
           retention-days: 7
