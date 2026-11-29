@@ -116,7 +116,40 @@ def main():
             def bad_hash():
                 page.goto(origin+"/index.html#%")
                 expect(page.locator("h1")).to_be_visible()
-            for label, fn in [("Menu mobile",mobile_nav),("Menu servizi",services_nav),("Contatto: privacy e copia",contact),("Network sospeso",network),("Indirizzo storico",legacy),("Hash non valido",bad_hash)]:
+            def keyboard_navigation():
+                page.set_viewport_size({"width":390,"height":844})
+                page.goto(origin+"/index.html")
+                page.keyboard.press("Tab")
+                expect(page.locator(".skip")).to_be_focused()
+                page.keyboard.press("Enter")
+                assert page.evaluate("location.hash") == "#contenuto", "Salto al contenuto non attivo"
+                page.goto(origin+"/index.html")
+                btn=page.locator(".nav-toggle")
+                btn.focus()
+                page.keyboard.press("Enter")
+                expect(btn).to_have_attribute("aria-expanded","true")
+                page.keyboard.press("Escape")
+                expect(btn).to_have_attribute("aria-expanded","false")
+                expect(btn).to_be_focused()
+            def keyboard_services():
+                page.set_viewport_size({"width":1440,"height":900})
+                page.goto(origin+"/index.html")
+                btn=page.locator(".services-toggle")
+                btn.focus()
+                page.keyboard.press("Enter")
+                expect(btn).to_have_attribute("aria-expanded","true")
+                page.keyboard.press("Escape")
+                expect(btn).to_have_attribute("aria-expanded","false")
+                expect(btn).to_be_focused()
+            def keyboard_privacy():
+                page.goto(origin+"/parliamone.html")
+                consent=page.locator("#privacy-check")
+                consent.focus()
+                page.keyboard.press("Space")
+                expect(consent).to_be_checked()
+                page.keyboard.press("Space")
+                expect(consent).not_to_be_checked()
+            for label, fn in [("Menu mobile",mobile_nav),("Menu servizi",services_nav),("Contatto: privacy e copia",contact),("Network sospeso",network),("Indirizzo storico",legacy),("Hash non valido",bad_hash),("Tastiera: salto al contenuto e menu",keyboard_navigation),("Tastiera: menu servizi",keyboard_services),("Tastiera: informativa privacy",keyboard_privacy)]:
                 check(label,fn)
             browser.close()
     finally:
