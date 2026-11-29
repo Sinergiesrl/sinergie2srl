@@ -65,7 +65,7 @@
  .network-maintenance-actions{margin-bottom:12px;}
 }
 @media(max-width:700px) {
- .network-maintenance {min-height:calc(100svh - 76px);justify-content:flex-start;padding:26px 14px 40px;}
+ .network-maintenance {min-height:0;justify-content:flex-start;padding:26px 14px 40px;}
  .network-maintenance-symbol{width:52px;height:52px;margin-bottom:10px;}
  .network-maintenance-symbol svg{width:26px;height:26px;}
  .network-maintenance h1{font-size:clamp(1.75rem,6vw,2.35rem);line-height:1.14;margin-bottom:12px;}

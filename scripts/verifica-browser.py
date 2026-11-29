@@ -47,6 +47,17 @@ def main():
                             errors.append(f"{name} a {width}px: overflow orizzontale ({metrics['width']}px)")
                         if metrics["h1"] != 1:
                             errors.append(f"{name}: numero titoli H1 non valido")
+                        # Regressioni visive riscontrate durante l'ispezione delle anteprime.
+                        if width <= 760 and name == "parliamone.html":
+                            g = page.locator(".page-hero-in").bounding_box()
+                            assert g is not None and g["x"] >= 13 and width - g["x"] - g["width"] >= 13, "Margini del titolo contatti insufficienti"
+                            assert page.locator(".page-hero h1").evaluate("(el) => getComputedStyle(el).hyphens") == "none", "Sillabazione indesiderata del titolo"
+                            print(f"PASS: margini e titolo Parliamone {width}px")
+                        if width <= 700 and name == "network-professionale.html":
+                            outer = page.locator(".network-maintenance").bounding_box()
+                            inner = page.locator(".network-maintenance-inner").bounding_box()
+                            assert outer and inner and 0 <= outer["y"] + outer["height"] - inner["y"] - inner["height"] <= 48, "Spazio vuoto eccessivo sotto il Network"
+                            print(f"PASS: spazio Network {width}px")
                         if width in (1440,390) and name in ("index.html","servizi.html","parliamone.html","network-professionale.html"):
                             page.screenshot(path=str(OUT / f"{name[:-5]}-{width}.png"), full_page=True, animations="disabled")
                         layouts += 1
