@@ -1,0 +1,2 @@
+TTF: Google Fonts, blob DM Sans c672f98060af9b2c85fca704ebd5ad9a8717c1df; Manrope 75274da58537d6123b14f2cd0c355ad4681fc2b3.
+WOFF2: fontsource/font-files, commit 5a72889057f592bb0659629e38337359f94d53b2, pacchetti variable DM Sans e Manrope. DM Sans standard (opsz, wght), Manrope wght. Subset latin e latin-ext. TTF conservati per copertura residua. Licenze OFL incluse.

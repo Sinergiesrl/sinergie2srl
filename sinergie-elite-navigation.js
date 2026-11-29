@@ -12,12 +12,13 @@
     const top=content.getBoundingClientRect().top+window.scrollY-height-pad;
     window.scrollTo({top:Math.max(0,top),behavior:animated&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant'});
   }
-  function fromHash(animated){const id=decodeURIComponent(window.location.hash.slice(1));if(targets.has(id))requestAnimationFrame(()=>align(id,animated));}
+  function safeDecode(value){try{return decodeURIComponent(value);}catch{return null;}}
+  function fromHash(animated){const id=safeDecode(window.location.hash.slice(1));if(targets.has(id))requestAnimationFrame(()=>align(id,animated));}
   window.addEventListener('hashchange',()=>fromHash(true));
   document.addEventListener('DOMContentLoaded',()=>{
     document.querySelectorAll('a[href*="#"]').forEach(a=>a.addEventListener('click',()=>{
       let url;try{url=new URL(a.href,location.href)}catch{return}
-      if(url.pathname===location.pathname && targets.has(decodeURIComponent(url.hash.slice(1)))){
+      if(url.pathname===location.pathname && targets.has(safeDecode(url.hash.slice(1)))){
         setTimeout(()=>fromHash(true),0);
       }
     }));
