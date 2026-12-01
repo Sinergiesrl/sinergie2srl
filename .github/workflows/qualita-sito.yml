@@ -40,5 +40,6 @@ jobs:
           path: |
             .anteprime-collaudo/*.png
             .anteprime-collaudo/audit-avanzato.json
+            .anteprime-collaudo/registro-accessibilita.csv
           include-hidden-files: true
           retention-days: 7
