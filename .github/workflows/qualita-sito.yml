@@ -29,10 +29,11 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install playwright==1.57.0
-      - run: python -m playwright install --with-deps chromium
+      - run: python -m playwright install --with-deps chromium firefox webkit
       - run: python scripts/verifica-browser.py
       - run: npm install --ignore-scripts --no-save --package-lock=false axe-core@4.10.3
       - run: python scripts/audit-avanzato.py
+      - run: python scripts/collaudo-prepubblicazione.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
@@ -41,5 +42,7 @@ jobs:
             .anteprime-collaudo/*.png
             .anteprime-collaudo/audit-avanzato.json
             .anteprime-collaudo/registro-accessibilita.csv
+            .anteprime-collaudo/prepubblicazione.json
+            .anteprime-collaudo/checklist-prepubblicazione.md
           include-hidden-files: true
           retention-days: 7
