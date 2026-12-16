@@ -228,7 +228,7 @@ DECODE_IMAGES_JS = r"""async ({pngs,fg,threshold}) => {
   return (COMPARE_PIXELS_FN)({images,fg,threshold});
 }""".replace("COMPARE_PIXELS_FN",COMPARE_PIXELS_JS)
 
-def rendered_sample(page, target):
+def rendered_sample(page, target, segment_mode=False, threshold_override=None):
     """Restituisce dati e PNG originali/fondo; mai un esito di conformità."""
     result={"target":target,"stato_manuale":"DA VERIFICARE"}
     if len(target)!=1 or not isinstance(target[0],str):
@@ -237,11 +237,13 @@ def rendered_sample(page, target):
     if loc.count()!=1:
         return {**result,"motivo":"target assente o ambiguo"}, None
     loc.scroll_into_view_if_needed(timeout=5000)
-    config=loc.evaluate(RENDER_CHECK_JS)
+    config=loc.evaluate(RENDER_CHECK_JS_SEGMENT if segment_mode else RENDER_CHECK_JS)
     if "motivo" in config:
         return {**result,**config}, None
     fg=config["fg"]
     threshold=3 if config["font_px"]>=24 or (config["font_px"]>=56/3 and config["peso"]>=700) else 4.5
+    if threshold_override is not None:
+        threshold=threshold_override
     original_style=loc.get_attribute("style")
     def capture():
         return loc.screenshot(timeout=5000, animations="disabled", scale="css", caret="hide")
@@ -775,6 +777,170 @@ def phase32_summary(report):
         "motivi_storici":dict(Counter(r["motivo_collaudo14"] for r in rows)),
         "nota":"Esiti manuali conservati; verifica della nota indipendente da axe, in stato normale e nelle due viewport."}
 
+# Fase 3.3: inventario esatto del collaudo 15, al netto dei ricampionamenti riusciti.
+RESIDUAL_15=json.loads(r'''[["chi-siamo.html",390,[".quote-panel > h3"],"ombra o contorno del testo: controllo visivo"],["chi-siamo.html",390,[".quote-panel > p"],"ombra o contorno del testo: controllo visivo"],["chi-siamo.html",390,[".text-link"],"testo misto, simbolo o funzione da verificare separatamente"],["chi-siamo.html",390,[".text-link > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["guide-e-consigli.html",390,["h1"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",390,[".home-hero-in > .eyebrow"],"ombra o contorno del testo: controllo visivo"],["index.html",390,["h1"],"ombra o contorno del testo: controllo visivo"],["index.html",390,[".home-hero-in > p:nth-child(3)"],"ombra o contorno del testo: controllo visivo"],["index.html",390,[".hero-reassurance"],"ombra o contorno del testo: controllo visivo"],["index.html",390,[".audience-card[href=\"servizi.html#servizi-imprese\"] > strong"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",390,[".audience-card[href=\"servizi.html#servizi-imprese\"] > strong > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",390,[".audience-card[href=\"servizi.html#servizi-privati\"] > strong"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",390,[".audience-card[href=\"servizi.html#servizi-privati\"] > strong > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["parliamone.html",390,["h1"],"maschera, stabilità o colore renderizzato non sufficientemente affidabili"],["servizi.html",390,[".hero-buttons > a[href$=\"#servizi-privati\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["servizi.html",390,["a[href$=\"#servizi-privati\"] > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["servizi.html",390,[".hero-buttons > a[href$=\"#servizi-trasversali\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["servizi.html",390,["a[href$=\"#servizi-trasversali\"] > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["chi-siamo.html",1440,[".quote-panel > h3"],"ombra o contorno del testo: controllo visivo"],["chi-siamo.html",1440,[".quote-panel > p"],"ombra o contorno del testo: controllo visivo"],["chi-siamo.html",1440,[".text-link"],"testo misto, simbolo o funzione da verificare separatamente"],["chi-siamo.html",1440,[".text-link > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["guide-e-consigli.html",1440,["h1"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",1440,[".home-hero-in > .eyebrow"],"ombra o contorno del testo: controllo visivo"],["index.html",1440,["h1"],"ombra o contorno del testo: controllo visivo"],["index.html",1440,[".home-hero-in > p:nth-child(3)"],"ombra o contorno del testo: controllo visivo"],["index.html",1440,[".hero-reassurance"],"ombra o contorno del testo: controllo visivo"],["index.html",1440,[".audience-card[href=\"servizi.html#servizi-imprese\"] > strong"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",1440,[".audience-card[href=\"servizi.html#servizi-imprese\"] > strong > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",1440,[".audience-card[href=\"servizi.html#servizi-privati\"] > strong"],"testo misto, simbolo o funzione da verificare separatamente"],["index.html",1440,[".audience-card[href=\"servizi.html#servizi-privati\"] > strong > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["servizi.html",1440,[".hero-buttons > a[href$=\"#servizi-privati\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["servizi.html",1440,["a[href$=\"#servizi-privati\"] > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["servizi.html",1440,[".hero-buttons > a[href$=\"#servizi-trasversali\"]"],"testo misto, simbolo o funzione da verificare separatamente"],["servizi.html",1440,["a[href$=\"#servizi-trasversali\"] > span[aria-hidden=\"true\"]"],"testo misto, simbolo o funzione da verificare separatamente"]]''')
+RENDER_CHECK_JS_SEGMENT=RENDER_CHECK_JS.replace(
+    'if (!own || e.children.length || e.closest(\'[aria-hidden="true"]\'))',
+    'if (!own)')
+SEGMENT_OWNERS_JS = r"""e => {
+  const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT), members=new Map();
+  for(let n=walker.nextNode();n;n=walker.nextNode()){
+    const text=n.textContent.trim();
+    if(!text)continue;
+    const owner=n.parentElement,range=document.createRange();range.selectNodeContents(n);
+    if(![...range.getClientRects()].some(b=>b.width&&b.height))continue;
+    if(!members.has(owner)){
+      const path=[];
+      for(let v=owner;v!==e;v=v.parentElement)
+        path.unshift([...v.parentElement.children].indexOf(v)+1);
+      const s=getComputedStyle(owner),action=owner.closest('a,button,[role="button"],[role="link"]');
+      const hidden=!!owner.closest('[aria-hidden="true"]');
+      members.set(owner,{path,testi:[],aria_hidden:hidden,ombra:s.textShadow,
+        contorno:s.webkitTextStrokeWidth,azione:action?{
+          tag:action.tagName,testo:action.innerText,aria_label:action.getAttribute('aria-label'),
+          href:action.getAttribute('href')}:null});
+    }
+    members.get(owner).testi.push(text);
+  }
+  return [...members.values()];
+}"""
+
+def segment_probe(page,selector,owner):
+    # Le modifiche sono temporanee; non toccare layout, color o file del sito.
+    loc=page.locator(selector)
+    info={"selettore":selector,**owner,"stato_manuale":"DA VERIFICARE"}
+    if loc.count()!=1:
+        return {**info,"motivo":"target segmento ambiguo"},None
+    loc.scroll_into_view_if_needed(timeout=5000)
+    page.evaluate("document.fonts.ready")
+    page.wait_for_timeout(120)
+    original=loc.screenshot(timeout=5000,animations="disabled",scale="css",caret="hide")
+    saved=loc.evaluate("""e=>[e,...e.querySelectorAll('*')].map(n=>({
+      style:n.getAttribute('style'),fill:getComputedStyle(n).webkitTextFillColor,
+      shadow:getComputedStyle(n).textShadow}))""")
+    shadow=owner["ombra"]!="none"
+    # Congelare fill/ombra dei discendenti prima di cambiare il fill del proprietario:
+    # le frecce o i segmenti con altro colore non entrano nella sua maschera.
+    try:
+        loc.evaluate("""(e,rows)=>{
+          const nodes=[e,...e.querySelectorAll('*')];
+          if(nodes.length!==rows.length)throw Error('DOM variato');
+          for(let i=1;i<nodes.length;i++){
+            nodes[i].style.setProperty('-webkit-text-fill-color',rows[i].fill,'important');
+            nodes[i].style.setProperty('text-shadow',rows[i].shadow,'important');
+          }
+          e.style.setProperty('text-shadow','none','important');
+        }""",saved)
+        result,pngs=rendered_sample(page,[selector],segment_mode=True,
+                                     threshold_override=3 if owner["aria_hidden"] else None)
+    finally:
+        loc.evaluate("""(e,rows)=>{
+          const nodes=[e,...e.querySelectorAll('*')];
+          if(nodes.length!==rows.length)throw Error('DOM variato durante ripristino');
+          nodes.forEach((n,i)=>{const a=rows[i].style;
+          if(a===null)n.removeAttribute('style');else n.setAttribute('style',a);});
+        }""",saved)
+    restored=loc.screenshot(timeout=5000,animations="disabled",scale="css",caret="hide")
+    info["originale_ripristinato_identico"]=original==restored
+    if not info["originale_ripristinato_identico"]:
+        return {**info,"motivo":"rendering originale non identico dopo ripristino"},(original,None)
+    info.update({"tipo_misura":"base senza ombra (non equivale a contrasto originale)" if shadow else "segmento isolato",
+                 "soglia_simbolo_indicativa":3 if owner["aria_hidden"] else None,
+                 "risultato":result})
+    if owner["aria_hidden"]:
+        info["nota"]="Simbolo glyph valutato a 3:1 solo come ipotesi funzionale: verificare ridondanza e nome accessibile."
+    if shadow:
+        info["nota_ombra"]="Sotto soglia senza ombra non prova violazione; sopra soglia è solo evidenza di base."
+    return info,(original,pngs[1] if pngs else None)
+
+def review_phase33(page,name,width):
+    results=[]
+    for p,w,target,reason in RESIDUAL_15:
+        if p!=name or w!=width:continue
+        row={"target":target,"motivo_collaudo15":reason,"stato_manuale":"DA VERIFICARE","segmenti":[]}
+        stem=f"fase33-{Path(name).stem}-{width}-{len(results)+1:02d}"
+        try:
+            loc=page.locator(target[0])
+            if loc.count()!=1:raise RuntimeError("target assente o ambiguo")
+            loc.scroll_into_view_if_needed(timeout=5000)
+            page.wait_for_timeout(180)
+            original=stem+"-originale.png"
+            loc.screenshot(path=str(OUT/original),timeout=5000,animations="disabled",scale="css",caret="hide")
+            row["evidenza_png"]=original
+            row["diagnostica_dom"]=loc.evaluate(RESIDUAL_INSPECT_JS)
+            if "maschera" in reason:
+                row["ricampionamenti"]=[]
+                for attempt in range(3):
+                    page.wait_for_timeout(150*(attempt+1))
+                    sample,pngs=rendered_sample(page,target)
+                    row["ricampionamenti"].append(sample)
+                    if "minimo" in sample:
+                        if pngs:
+                            names=[stem+"-retry-originale.png",stem+"-retry-sfondo.png"]
+                            for filename,png in zip(names,pngs):(OUT/filename).write_bytes(png)
+                            row["evidenze_retry"]=names
+                        break
+            else:
+                owners=loc.evaluate(SEGMENT_OWNERS_JS)
+                if not owners:row["motivo"]="nessun segmento testuale visibile"
+                for i,owner in enumerate(owners,1):
+                    selector=target[0]+"".join(f" > :nth-child({n})" for n in owner["path"])
+                    try:
+                        result,pngs=segment_probe(page,selector,owner)
+                        if pngs:
+                            names=[stem+f"-seg{i}-originale.png",stem+f"-seg{i}-sfondo.png"]
+                            saved=[]
+                            for filename,png in zip(names,pngs):
+                                if png is not None:
+                                    (OUT/filename).write_bytes(png);saved.append(filename)
+                            result["evidenze_png"]=saved
+                        row["segmenti"].append(result)
+                    except Exception as exc:
+                        row["segmenti"].append({**owner,"stato_manuale":"DA VERIFICARE",
+                                                 "motivo":"errore segmento "+type(exc).__name__})
+        except Exception as exc:row["motivo"]="errore evidenza "+type(exc).__name__
+        results.append(row)
+    return results
+
+def phase33_summary(report):
+    rows=[r for p in report["pages"] for r in p.get("residui_collaudo15",[])]
+    segments=[s for r in rows for s in r["segmenti"]]
+    return {"riferimento_collaudo15":{"run":49774230305,
+      "commit":"9173925b1dd9f9a1cf9e258d4b03e987a7506525",
+      "sha256_zip":"1222d351cb87e352b554ff8d883f5280ff6a51f7986c90e61929030e37f54978",
+      "occorrenze":306,"selettori":66,"target_sfondo":204,"misurati_sopra":169,"residui":35,
+      "nota_network_mobile":5.165356491614754,"nota_network_desktop":5.210437279238989,
+      "violazioni_axe":0,"errori":0},
+      "residui_attesi":len(RESIDUAL_15),"residui_registrati":len(rows),
+      "residui_con_dom":sum("diagnostica_dom" in r for r in rows),
+      "residui_con_png":sum("evidenza_png" in r for r in rows),
+      "segmenti":len(segments),
+      "indicazioni_segmenti":dict(Counter(s.get("risultato",{}).get("indicazione","non misurabile") for s in segments)),
+      "segmenti_senza_ombra":sum(s.get("tipo_misura","").startswith("base senza ombra") for s in segments),
+      "simboli_da_classificare":sum(s.get("aria_hidden",False) for s in segments),
+      "ricampionamenti_titolo":sum(len(r.get("ricampionamenti",[])) for r in rows),
+      "titolo_mobile_misurabile":any("minimo" in q for r in rows for q in r.get("ricampionamenti",[])),
+      "nota":"Misure isolate o senza ombra sono diagnostiche. Non chiudono esiti manuali. "
+             "La funzione dei simboli e il contributo dell'ombra richiedono valutazione visiva."}
+
+def selftest_segments(browser):
+    context=browser.new_context(viewport={"width":390,"height":844},reduced_motion="reduce")
+    try:
+        page=context.new_page()
+        page.set_content("""<style>p{font:700 26px Arial;background:white;color:black}
+           #child{color:white}</style><p id="mixed">TESTO <span id="child">BIANCO</span></p>""")
+        page.evaluate("document.fonts.ready")
+        owners=page.locator("#mixed").evaluate(SEGMENT_OWNERS_JS)
+        assert len(owners)==2
+        for selector,owner,expected in (("#mixed",owners[0],21),("#child",owners[1],1)):
+            data,_=segment_probe(page,selector,owner)
+            ratio=data.get("risultato",{}).get("minimo",{}).get("rapporto",-1)
+            if abs(ratio-expected)>.01 or not data.get("originale_ripristinato_identico"):
+                raise RuntimeError("Self-test segmenti non valido: "+selector+" "+str(data))
+        print("SELF-TEST FASE 3.3: testo misto 21:1 e 1:1, ripristino verificato")
+    finally:
+        context.close()
+
 def main():
     OUT.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -786,6 +952,7 @@ def main():
         with sync_playwright() as pw:
             browser=pw.chromium.launch()
             selftest_rendered(browser)
+            selftest_segments(browser)
             evidence_budget=[12,4]
             names=sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html")
             for width,name in [(width,name) for width in (390,1440) for name in names]:
@@ -813,7 +980,8 @@ def main():
                 samples=rendered_diagnostics(page,diagnostics,f"{Path(name).stem}-{width}",evidence_budget)
                 record={"page":name,"viewport":width,"axe":axe,"metrics":metrics,
                         "diagnostica_contrasto":diagnostics,"campioni_sfondo_fase31":samples,
-                        "residui_collaudo14":residual_evidence(page,name,width)}
+                        "residui_collaudo14":residual_evidence(page,name,width),
+                        "residui_collaudo15":review_phase33(page,name,width)}
                 if name=="network-professionale.html":
                     record["regressione_footnote"]=footnote_regression(page,width,errors)
                 report["pages"].append(record)
@@ -850,6 +1018,10 @@ def main():
     if report["riepilogo_fase32"]["residui_registrati"]!=len(RESIDUAL_14):
         errors.append("Inventario residui collaudo 14 incompleto")
     print("FASE 3.2", {k:v for k,v in report["riepilogo_fase32"].items() if k not in ("regressione_footnote","riferimento_collaudo14")})
+    report["riepilogo_fase33"]=phase33_summary(report)
+    if report["riepilogo_fase33"]["residui_registrati"]!=len(RESIDUAL_15):
+        errors.append("Inventario residui collaudo 15 incompleto")
+    print("FASE 3.3",{k:v for k,v in report["riepilogo_fase33"].items() if k!="riferimento_collaudo15"})
     report["errors"]=errors
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
