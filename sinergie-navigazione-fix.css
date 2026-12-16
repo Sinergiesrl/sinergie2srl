@@ -1,6 +1,21 @@
 /* SINERGIE – Navigazione desktop esplicita / mobile compatta, versione 11/2026.
    Ultimo foglio di stile: applicato dopo tutti i CSS delle singole pagine. */
 .header { z-index: 100 !important; }
+/* Lo skip link precede l'intestazione anche nel suo stacking context elevato.
+   Solo quando attivo: nessuna variazione al layout o alla navigazione normale. */
+.skip:focus {
+  position: fixed;
+  top: 10px;
+  left: 20px;
+  z-index: 101;
+  max-width: calc(100vw - 40px);
+  background: #fff;
+  color: #10263c;
+  border: 2px solid #10263c;
+  outline: 3px solid #10263c;
+  outline-offset: 2px;
+  text-decoration: underline;
+}
 .header .header-in { display: flex; align-items: center; gap: clamp(9px,1.1vw,17px); min-width: 0; }
 .header .logo { flex: 0 0 auto; }
 .header .logo img { display: block; width: clamp(176px,14.6vw,215px); height: auto; }

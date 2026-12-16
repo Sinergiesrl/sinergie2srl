@@ -53,7 +53,7 @@
 }
 .network-maintenance-footnote {
  font-size:.85rem;line-height:1.4;
- color:#6a7886;margin:0!important;
+ color:#596b7c;margin:0!important;
 }
 @media(max-height:740px) and (min-width:701px) {
  .network-maintenance {justify-content:flex-start;padding-top:16px;}

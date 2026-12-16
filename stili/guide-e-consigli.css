@@ -154,3 +154,8 @@
   .guide-article-wrap { display: block; }
   .guide-article-hero { padding: 12px 0; }
 }
+
+/* PREMIUM ELITE 4.2 — collegamenti autonomi delle guide. */
+.guide-breadcrumb a, .guide-return a, .guide-aside-more a {
+  display: inline-block; min-height: 24px; min-width: 24px; max-width: 100%; overflow-wrap: anywhere;
+}
