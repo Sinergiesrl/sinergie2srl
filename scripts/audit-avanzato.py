@@ -843,6 +843,9 @@ def segment_probe(page,selector,owner):
     restored=loc.screenshot(timeout=5000,animations="disabled",scale="css",caret="hide")
     info["originale_ripristinato_identico"]=original==restored
     if not info["originale_ripristinato_identico"]:
+        info["differenza_ripristino"]=pixel_diff(page,original,restored)
+        info["originale_ripristinato_identico"]=bool(info["differenza_ripristino"].get("identico"))
+    if not info["originale_ripristinato_identico"]:
         return {**info,"motivo":"rendering originale non identico dopo ripristino"},(original,None)
     info.update({"tipo_misura":"base senza ombra (non equivale a contrasto originale)" if shadow else "segmento isolato",
                  "soglia_simbolo_indicativa":3 if owner["aria_hidden"] else None,
@@ -941,6 +944,270 @@ def selftest_segments(browser):
     finally:
         context.close()
 
+# Fase 3.4: consolidamento del collaudo 16 e prove di tastiera.
+# WCAG 2.2: 2.1.1, 2.1.2, 2.4.1, 2.4.3, 2.4.7, 2.4.11.
+# https://www.w3.org/WAI/WCAG22/Understanding/
+RESIDUAL_16=[
+    (".quote-panel > h3", [],"ripristino non identico"),
+    (".quote-panel > p", [],"ripristino non identico"),
+    (".text-link", [],"ripristino non identico"),
+    (".text-link", [1],"maschera freccia"),
+    ('.text-link > span[aria-hidden="true"]', [],"maschera freccia"),
+]
+FOCUS_FUNCTION_JS = r"""e => {
+  const visual=n=>{const s=getComputedStyle(n);return {
+    outlineStyle:s.outlineStyle,outlineWidth:s.outlineWidth,outlineColor:s.outlineColor,
+    outlineOffset:s.outlineOffset,boxShadow:s.boxShadow,backgroundColor:s.backgroundColor,
+    color:s.color,borderColor:s.borderColor,textDecorationLine:s.textDecorationLine,
+    textDecorationColor:s.textDecorationColor,opacity:s.opacity,visibility:s.visibility,
+    display:s.display};};
+  const key=n=>{const path=[];for(let p=n;p&&p!==document.body;p=p.parentElement)
+    path.unshift([...p.parentElement.children].indexOf(p)+1);return path.join(".");};
+  const r=e.getBoundingClientRect(), left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),
+    top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
+  let sample=0,uncovered=0;
+  if(right>left&&bottom>top){
+    for(const fx of [.1,.5,.9])for(const fy of [.1,.5,.9]){
+      const x=left+(right-left)*fx,y=top+(bottom-top)*fy;
+      const hit=document.elementFromPoint(x,y);sample++;
+      if(hit&&(hit===e||e.contains(hit)))uncovered++;
+    }
+  }
+  return {key:key(e),tag:e.tagName,id:e.id,classe:String(e.className),
+    nome_indicativo:e.getAttribute("aria-label")||e.innerText?.trim().slice(0,100)||
+      e.getAttribute("title")||e.getAttribute("alt")||"",
+    href:e.getAttribute("href"),tabindex:e.tabIndex,focus_visible:e.matches(":focus-visible"),
+    attivo:e===document.activeElement,stili:visual(e),
+    rect:{x:r.x,y:r.y,w:r.width,h:r.height},punti_campionati:sample,punti_scoperti:uncovered,
+    viewport:{w:innerWidth,h:innerHeight},scroll:{x:scrollX,y:scrollY}};
+}"""
+FOCUS_BASELINE_JS = r"""() => {
+  const inspect=(FOCUS_FN);
+  return [...document.querySelectorAll('a[href],button,input,select,textarea,[tabindex],summary,[contenteditable="true"]')]
+    .filter(e=>e.getClientRects().length&&e.tabIndex>=0&&!e.disabled)
+    .map(inspect);
+}""".replace("FOCUS_FN",FOCUS_FUNCTION_JS)
+FOCUS_ACTIVE_JS = r"""() => {let e=document.activeElement;
+  return !e||e===document.body||e===document.documentElement?null:(FOCUS_FN)(e);
+}""".replace("FOCUS_FN",FOCUS_FUNCTION_JS)
+
+PIXEL_DIFF_JS = r"""async ({before,after,rect})=>{
+  async function decode(b64){
+    const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],{type:"image/png"}));
+    const canvas=document.createElement("canvas");canvas.width=bitmap.width;canvas.height=bitmap.height;
+    const c=canvas.getContext("2d");c.drawImage(bitmap,0,0);bitmap.close();
+    return c.getImageData(0,0,canvas.width,canvas.height);
+  }
+  const a=await decode(before),b=await decode(after);
+  if(a.width!==b.width||a.height!==b.height)return {motivo:"geometria differente"};
+  const x0=rect?Math.max(0,Math.floor(rect.x)-8):0,y0=rect?Math.max(0,Math.floor(rect.y)-8):0;
+  const x1=rect?Math.min(a.width,Math.ceil(rect.x+rect.w)+8):a.width,y1=rect?Math.min(a.height,Math.ceil(rect.y+rect.h)+8):a.height;
+  let changed=0,significant=0,total=0;
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+    const i=4*(y*a.width+x);const d=Math.max(...[0,1,2,3].map(c=>Math.abs(a.data[i+c]-b.data[i+c])));
+    if(d)changed++;if(d>12)significant++;total++;
+  }
+  return {pixel_confrontati:total,pixel_diversi:changed,pixel_differenza_gt12:significant,
+    identico:total>0&&changed===0};
+}"""
+
+def pixel_diff(page,before,after,rect=None):
+    return page.evaluate(PIXEL_DIFF_JS,{"before":base64.b64encode(before).decode("ascii"),
+        "after":base64.b64encode(after).decode("ascii"),"rect":rect})
+
+def keyboard_focus_audit(page,origin,name,width):
+    result={"stato_manuale":"DA VERIFICARE","sequenza_tab":[],"azioni":{}}
+    prefix=f"focus-{Path(name).stem}-{width}"
+    def fresh():
+        page.goto(origin+"/"+name,wait_until="load")
+        page.evaluate("document.fonts.ready")
+        page.wait_for_timeout(100)
+    def active():return page.evaluate(FOCUS_ACTIVE_JS)
+    def tab_to(selector,limit=80):
+        for _ in range(limit):
+            page.keyboard.press("Tab")
+            f=active()
+            if f and page.locator(selector).count()==1 and page.locator(selector).evaluate("(e)=>e===document.activeElement"):
+                return f
+        return None
+    def screenshot(label):
+        file=prefix+"-"+label+".png"
+        page.screenshot(path=str(OUT/file),animations="disabled",scale="css",caret="hide")
+        return file
+    try:
+        # Contesto appena navigato: si usa Tab reale, non .focus().
+        fresh()
+        baseline={v["key"]:v for v in page.evaluate(FOCUS_BASELINE_JS)}
+        result["candidati_dom"]=len(baseline)
+        evidence_page=name in ("index.html","chi-siamo.html","parliamone.html","network-professionale.html")
+        before=page.screenshot(animations="disabled",scale="css",caret="hide") if evidence_page else None
+        page.keyboard.press("Tab")
+        first=active()
+        skip=page.locator(".skip")
+        skip_focused=skip.count()==1 and skip.evaluate("(e)=>e===document.activeElement")
+        result["skip"]={"primo_tab":skip_focused,"focus":first}
+        if first and evidence_page:
+            after=page.screenshot(animations="disabled",scale="css",caret="hide")
+            paths=[prefix+"-prima-tab.png",prefix+"-skip-focus.png"]
+            for filename,png in zip(paths,(before,after)):(OUT/filename).write_bytes(png)
+            result["skip"]["evidenze_png"]=paths
+            result["skip"]["differenza_pixel_locale"]=pixel_diff(page,before,after,first["rect"])
+        if skip_focused:
+            href=skip.get_attribute("href")
+            page.keyboard.press("Enter")
+            page.wait_for_timeout(150)
+            result["skip"].update({"href":href,"hash":page.evaluate("location.hash"),
+                "target_esistente":page.evaluate("h=>h&&h[0]==='#'&&!!document.getElementById(h.slice(1))",href),
+                "focus_dopo_enter":active()})
+            page.keyboard.press("Tab")
+            result["skip"]["primo_tab_dopo_salto"]=active()
+        fresh()
+        seen=set()
+        for i in range(100):
+            page.keyboard.press("Tab")
+            curr=active()
+            if not curr:
+                result["fine_sequenza"]="focus uscito dagli elementi DOM"
+                break
+            key=curr["key"]
+            if key in seen:
+                result["fine_sequenza"]="ripetizione (possibile ciclo: esame richiesto)"
+                result["elemento_ripetuto"]=curr
+                break
+            seen.add(key)
+            prev=baseline.get(key,{})
+            changed=[k for k,v in curr["stili"].items() if prev.get("stili",{}).get(k)!=v] if prev else []
+            curr["stili_modificati"]=changed
+            curr["indicatore_css"]=bool(changed and curr["focus_visible"])
+            result["sequenza_tab"].append(curr)
+            if i==1:
+                page.keyboard.press("Shift+Tab")
+                reverse=active()
+                result["shift_tab"]={"ritorno_primo":bool(reverse and reverse["key"]==result["sequenza_tab"][0]["key"]),
+                    "focus":reverse}
+                page.keyboard.press("Tab")
+                forward=active()
+                result["shift_tab"]["ritorno_secondo"]=bool(forward and forward["key"]==key)
+                if not result["shift_tab"]["ritorno_secondo"]:
+                    result["fine_sequenza"]="inversione non riproducibile: esame richiesto"
+                    break
+        else:result["fine_sequenza"]="limite 100 tab"
+        result["candidati_non_visitati"]=sorted(set(baseline)-seen)
+        if name=="index.html":
+            fresh()
+            selector=".nav-toggle" if width==390 else ".services-toggle"
+            f=tab_to(selector)
+            action={"raggiunto_con_tab":bool(f),"focus":f}
+            if f:
+                btn=page.locator(selector)
+                action["evidenza_focus"]=screenshot("menu-focus")
+                page.keyboard.press("Enter");page.wait_for_timeout(120)
+                action["aperto_enter"]=btn.get_attribute("aria-expanded")=="true"
+                page.keyboard.press("Escape");page.wait_for_timeout(120)
+                action["chiuso_escape"]=btn.get_attribute("aria-expanded")=="false"
+                action["focus_restituito"]=btn.evaluate("(e)=>e===document.activeElement")
+            result["azioni"]["menu"]=action
+        if name=="parliamone.html":
+            fresh()
+            f=tab_to("#privacy-check")
+            action={"raggiunto_con_tab":bool(f),"focus":f}
+            if f:
+                check=page.locator("#privacy-check")
+                initial=check.is_checked()
+                action["evidenza_focus"]=screenshot("privacy-focus")
+                page.keyboard.press("Space")
+                action["toggle_space"]=check.is_checked()!=initial
+                page.keyboard.press("Space")
+                action["stato_ripristinato"]=check.is_checked()==initial
+            result["azioni"]["privacy"]=action
+    except Exception as exc:
+        result["motivo"]="audit tastiera incompleto: "+type(exc).__name__
+    return result
+
+def review_phase34(page,origin,name,width):
+    if name!="chi-siamo.html" or width!=390:return []
+    results=[]
+    for target,path,reason in RESIDUAL_16:
+        row={"target":[target],"path":path,"motivo_collaudo16":reason,
+             "stato_manuale":"DA VERIFICARE","tentativi":[]}
+        selector=target+"".join(f" > :nth-child({n})" for n in path)
+        for attempt in range(1,4):
+            try:
+                # Ripartire da una pagina fresca: nessuna tolleranza aggiunta alla maschera.
+                page.goto(origin+"/"+name,wait_until="load")
+                page.evaluate("document.fonts.ready")
+                loc=page.locator(target)
+                if loc.count()!=1:raise RuntimeError("target ambiguo")
+                owners=loc.evaluate(SEGMENT_OWNERS_JS)
+                owner=next((x for x in owners if x["path"]==path),None)
+                if owner is None:raise RuntimeError("segmento assente")
+                loc.scroll_into_view_if_needed(timeout=5000)
+                page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                page.wait_for_timeout(150*attempt)
+                data,pngs=segment_probe(page,selector,owner)
+                row["tentativi"].append(data)
+                if pngs:
+                    names=[f"fase34-chi-siamo-390-{len(results)+1}-{attempt}-originale.png",
+                           f"fase34-chi-siamo-390-{len(results)+1}-{attempt}-sfondo.png"]
+                    saved=[]
+                    for filename,png in zip(names,pngs):
+                        if png is not None:(OUT/filename).write_bytes(png);saved.append(filename)
+                    data["evidenze_png"]=saved
+                if "minimo" in data.get("risultato",{}):
+                    break
+            except Exception as exc:
+                row["tentativi"].append({"motivo":"ricampionamento non riuscito: "+type(exc).__name__,
+                                          "stato_manuale":"DA VERIFICARE"})
+        results.append(row)
+    return results
+
+def phase34_summary(report):
+    rows=[r for p in report["pages"] for r in p.get("residui_fase34",[])]
+    keys=[p["audit_tastiera_fase34"] for p in report["pages"] if "audit_tastiera_fase34" in p]
+    seq=[v for p in keys for v in p["sequenza_tab"]]
+    return {"riferimento_collaudo16":{"run":49780711964,"commit":"f5daab2205327c419cb205f2979e687af8266960",
+      "sha256_zip":"48beb7e268dd3889136acd18612579e34295f924d19438ba94920b1e00362230",
+      "occorrenze":306,"selettori":66,"residui_segmenti":5,"segmenti_sopra":41,"segmenti_totali":46,
+      "violazioni_axe":0,"errori":0},
+      "segmenti_residui_registrati":len(rows),
+      "segmenti_ricampionati_misurabili":sum(any("minimo" in t.get("risultato",{}) for t in r["tentativi"]) for r in rows),
+      "pagine_viewport_tastiera":len(keys),"audit_tastiera_con_errore":sum("motivo" in p for p in keys),
+      "stop_tab_osservati":len(seq),"focus_visible_css":sum(v["focus_visible"] for v in seq),
+      "stile_focus_modificato":sum(v["indicatore_css"] for v in seq),
+      "stop_senza_punti_scoperti":sum(v["punti_scoperti"]==0 for v in seq),
+      "skip_primo_tab":sum(p.get("skip",{}).get("primo_tab",False) for p in keys),
+      "skip_hash_attivo":sum(p.get("skip",{}).get("hash")==p.get("skip",{}).get("href") and bool(p.get("skip",{}).get("hash")) for p in keys),
+      "shift_tab_ritorno":sum(p.get("shift_tab",{}).get("ritorno_primo",False) and p.get("shift_tab",{}).get("ritorno_secondo",False) for p in keys),
+      "fine_sequenze":dict(Counter(p.get("fine_sequenza","non completata") for p in keys)),
+      "nota":"Indicatori CSS, differenze pixel e punti di hit-test sono evidenze indicative non esaustive. "
+             "Verificare manualmente occultamento, ordine, focus visibile, trappole, tutti gli stati e funzionalita."}
+
+def selftest_keyboard(browser):
+    context=browser.new_context(viewport={"width":390,"height":844},reduced_motion="reduce")
+    try:
+        page=context.new_page()
+        page.set_content("""<style>a,button{display:inline-block;margin:12px;padding:8px}
+        a:focus-visible,button:focus-visible{outline:3px solid black;outline-offset:3px}</style>
+        <a id="skip" href="#main">Vai al contenuto</a><button id="second">Secondo</button>
+        <main id="main" tabindex="-1">Contenuto</main>""")
+        initial=page.evaluate(FOCUS_BASELINE_JS)
+        assert len(initial)==2
+        page.keyboard.press("Tab")
+        focus=page.evaluate(FOCUS_ACTIVE_JS)
+        if not focus or focus["id"]!="skip" or not focus["focus_visible"] or focus["punti_scoperti"]<1:
+            raise RuntimeError("Self-test focus iniziale non riuscito")
+        if focus["stili"]==initial[0]["stili"]:
+            raise RuntimeError("Self-test variazione stili focus non rilevata")
+        page.keyboard.press("Tab")
+        assert page.evaluate(FOCUS_ACTIVE_JS)["id"]=="second"
+        page.keyboard.press("Shift+Tab")
+        assert page.evaluate(FOCUS_ACTIVE_JS)["id"]=="skip"
+        page.keyboard.press("Enter")
+        assert page.evaluate("location.hash")=="#main"
+        print("SELF-TEST FASE 3.4: Tab, Shift+Tab, focus e skip link verificati")
+    finally:
+        context.close()
+
 def main():
     OUT.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -953,6 +1220,7 @@ def main():
             browser=pw.chromium.launch()
             selftest_rendered(browser)
             selftest_segments(browser)
+            selftest_keyboard(browser)
             evidence_budget=[12,4]
             names=sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html")
             for width,name in [(width,name) for width in (390,1440) for name in names]:
@@ -984,6 +1252,8 @@ def main():
                         "residui_collaudo15":review_phase33(page,name,width)}
                 if name=="network-professionale.html":
                     record["regressione_footnote"]=footnote_regression(page,width,errors)
+                record["residui_fase34"]=review_phase34(page,origin,name,width)
+                record["audit_tastiera_fase34"]=keyboard_focus_audit(page,origin,name,width)
                 report["pages"].append(record)
                 if not {"DM Sans","Manrope"}.issubset(set(metrics["fonts"])): errors.append(f"{name} {width}: font locali non caricati")
                 if not any(r["path"].endswith(".woff2") for r in metrics["font_resources"]): errors.append(f"{name} {width}: font WOFF2 non caricati")
@@ -1022,6 +1292,12 @@ def main():
     if report["riepilogo_fase33"]["residui_registrati"]!=len(RESIDUAL_15):
         errors.append("Inventario residui collaudo 15 incompleto")
     print("FASE 3.3",{k:v for k,v in report["riepilogo_fase33"].items() if k!="riferimento_collaudo15"})
+    report["riepilogo_fase34"]=phase34_summary(report)
+    if report["riepilogo_fase34"]["segmenti_residui_registrati"]!=len(RESIDUAL_16):
+        errors.append("Inventario residui collaudo 16 incompleto")
+    if report["riepilogo_fase34"]["pagine_viewport_tastiera"]!=len(report["pages"]):
+        errors.append("Inventario audit tastiera incompleto")
+    print("FASE 3.4",{k:v for k,v in report["riepilogo_fase34"].items() if k!="riferimento_collaudo16"})
     report["errors"]=errors
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
