@@ -323,6 +323,458 @@ def selftest_rendered(browser):
     finally:
         context.close()
 
+# Fase 3.2 — baseline verificata del collaudo 14, senza chiusure automatiche.
+RESIDUAL_14 = json.loads(r'''[
+  [
+    "budget-costo-personale.html",
+    390,
+    [
+      "h1"
+    ],
+    "maschera, stabilità o colore renderizzato non sufficientemente affidabili",
+    {
+      "pixel_nucleo": 5147,
+      "pixel_instabili": 5,
+      "pixel_anomali": 0,
+      "pixel_nucleo_non_coerenti": 0
+    }
+  ],
+  [
+    "chi-siamo.html",
+    390,
+    [
+      ".quote-panel > .eyebrow"
+    ],
+    "maschera, stabilità o colore renderizzato non sufficientemente affidabili",
+    {
+      "pixel_nucleo": 153,
+      "pixel_instabili": 1073,
+      "pixel_anomali": 0,
+      "pixel_nucleo_non_coerenti": 0
+    }
+  ],
+  [
+    "chi-siamo.html",
+    390,
+    [
+      ".quote-panel > h3"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "chi-siamo.html",
+    390,
+    [
+      ".quote-panel > p"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "chi-siamo.html",
+    390,
+    [
+      ".text-link"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "chi-siamo.html",
+    390,
+    [
+      ".text-link > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "guide-e-consigli.html",
+    390,
+    [
+      "h1"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      ".home-hero-in > .eyebrow"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      "h1"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      ".home-hero-in > p:nth-child(3)"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      ".hero-reassurance"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      ".audience-card[href=\"servizi.html#servizi-imprese\"] > strong"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      ".audience-card[href=\"servizi.html#servizi-imprese\"] > strong > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      ".audience-card[href=\"servizi.html#servizi-privati\"] > strong"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    390,
+    [
+      ".audience-card[href=\"servizi.html#servizi-privati\"] > strong > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "network-professionale.html",
+    390,
+    [
+      "#network-title"
+    ],
+    "maschera, stabilità o colore renderizzato non sufficientemente affidabili",
+    {
+      "pixel_nucleo": 5578,
+      "pixel_instabili": 4,
+      "pixel_anomali": 0,
+      "pixel_nucleo_non_coerenti": 0
+    }
+  ],
+  [
+    "servizi.html",
+    390,
+    [
+      ".hero-buttons > a[href$=\"#servizi-privati\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "servizi.html",
+    390,
+    [
+      "a[href$=\"#servizi-privati\"] > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "servizi.html",
+    390,
+    [
+      ".hero-buttons > a[href$=\"#servizi-trasversali\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "servizi.html",
+    390,
+    [
+      "a[href$=\"#servizi-trasversali\"] > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "chi-siamo.html",
+    1440,
+    [
+      ".quote-panel > h3"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "chi-siamo.html",
+    1440,
+    [
+      ".quote-panel > p"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "chi-siamo.html",
+    1440,
+    [
+      ".text-link"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "chi-siamo.html",
+    1440,
+    [
+      ".text-link > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "guide-e-consigli.html",
+    1440,
+    [
+      "h1"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      ".home-hero-in > .eyebrow"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      "h1"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      ".home-hero-in > p:nth-child(3)"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      ".hero-reassurance"
+    ],
+    "ombra o contorno del testo: controllo visivo",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      ".audience-card[href=\"servizi.html#servizi-imprese\"] > strong"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      ".audience-card[href=\"servizi.html#servizi-imprese\"] > strong > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      ".audience-card[href=\"servizi.html#servizi-privati\"] > strong"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "index.html",
+    1440,
+    [
+      ".audience-card[href=\"servizi.html#servizi-privati\"] > strong > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "servizi.html",
+    1440,
+    [
+      ".hero-buttons > a[href$=\"#servizi-privati\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "servizi.html",
+    1440,
+    [
+      "a[href$=\"#servizi-privati\"] > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "servizi.html",
+    1440,
+    [
+      ".hero-buttons > a[href$=\"#servizi-trasversali\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ],
+  [
+    "servizi.html",
+    1440,
+    [
+      "a[href$=\"#servizi-trasversali\"] > span[aria-hidden=\"true\"]"
+    ],
+    "testo misto, simbolo o funzione da verificare separatamente",
+    {}
+  ]
+]''')
+RESIDUAL_INSPECT_JS = r"""e => {
+  const visual = n => {
+    const s=getComputedStyle(n);
+    return {colore:s.color,riempimento:s.webkitTextFillColor,font_px:s.fontSize,
+      peso:s.fontWeight,ombra:s.textShadow,contorno:s.webkitTextStrokeWidth,
+      sfondo:s.backgroundColor,immagine:s.backgroundImage,
+      opacita:s.opacity,ruolo:n.getAttribute("role"),aria_hidden:n.getAttribute("aria-hidden")};
+  };
+  const chain=[];
+  for(let n=e;n;n=n.parentElement) chain.push({tag:n.tagName,classe:n.className?.baseVal??String(n.className),...visual(n)});
+  const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
+  const runs=[];
+  for(let n=walker.nextNode();n;n=walker.nextNode()){
+    if(!n.textContent.trim())continue;
+    const owner=n.parentElement;
+    const r=document.createRange();r.selectNodeContents(n);
+    const rects=[...r.getClientRects()].filter(b=>b.width&&b.height).map(b=>({
+      x:b.x,y:b.y,larghezza:b.width,altezza:b.height}));
+    runs.push({testo:n.textContent.trim(),tag:owner.tagName,rects,
+      antenato_aria_hidden:!!owner.closest('[aria-hidden="true"]'),...visual(owner)});
+  }
+  const action=e.closest('a,button,[role="button"],[role="link"]');
+  return {tag:e.tagName,testo:e.innerText,aria_hidden:!!e.closest('[aria-hidden="true"]'),
+    azione_antenata:action?{tag:action.tagName,testo:action.innerText,aria_label:action.getAttribute('aria-label')}:null,
+    stili:visual(e),sfondi_antenati:chain,segmenti_testo:runs,
+    nota:"Segmenti e ruoli DOM sono indizi, non giudizi sulla funzione o sul contrasto."};
+}"""
+
+def residual_evidence(page,name,width):
+    results=[]
+    for p,w,target,reason,prior in RESIDUAL_14:
+        if p!=name or w!=width:
+            continue
+        entry={"target":target,"motivo_collaudo14":reason,"contatori_collaudo14":prior,
+               "stato_manuale":"DA VERIFICARE"}
+        try:
+            loc=page.locator(target[0])
+            if loc.count()!=1:
+                entry["motivo"]="target assente o ambiguo"
+            else:
+                loc.scroll_into_view_if_needed(timeout=5000)
+                page.evaluate("document.fonts.ready")
+                page.wait_for_timeout(150)
+                entry["diagnostica_dom"]=loc.evaluate(RESIDUAL_INSPECT_JS)
+                filename=f"residuo14-{Path(name).stem}-{width}-{len(results)+1:02d}.png"
+                loc.screenshot(path=str(OUT/filename),timeout=5000,animations="disabled",scale="css",caret="hide")
+                entry["evidenza_png"]=filename
+                if prior:
+                    # Ripetere solo i tre target precedentemente instabili, senza allentare la maschera.
+                    attempt,_=rendered_sample(page,target)
+                    entry["nuovo_campionamento"]=attempt
+                elif "ombra" in reason:
+                    entry["prossima_verifica"]="Misurare contrasto e contributo dell'ombra sul fondo reale senza rimuoverla."
+                else:
+                    entry["prossima_verifica"]="Valutare separatamente segmenti testuali e simboli funzionali; aria-hidden non dimostra decoratività."
+        except Exception as exc:
+            entry["motivo"]="acquisizione residuo non riuscita: "+type(exc).__name__
+        results.append(entry)
+    return results
+
+def footnote_regression(page,width,errors):
+    target=[".network-maintenance-footnote"]
+    result={"target":target,"viewport":width,"soglia":4.5,
+            "rapporto_collaudo14":{390:4.247924127908158,1440:4.28499799991776}[width],
+            "stato_manuale":"DA VERIFICARE"}
+    try:
+        # Guardia esplicita, indipendente dalle segnalazioni correnti di axe.
+        for _ in range(2):
+            page.wait_for_timeout(150)
+            measure,pngs=rendered_sample(page,target)
+            if "minimo" in measure:
+                break
+        result.update(measure)
+        if pngs:
+            filenames=[f"regressione-footnote-{width}-originale.png",f"regressione-footnote-{width}-sfondo.png"]
+            for filename,png in zip(filenames,pngs):
+                (OUT/filename).write_bytes(png)
+            result["evidenze_png"]=filenames
+        ratio=measure.get("minimo",{}).get("rapporto")
+        result["test_regressione"]="SUPERATO" if ratio is not None and ratio>=4.5 else "FALLITO"
+    except Exception as exc:
+        result.update({"test_regressione":"FALLITO","motivo":"errore campionamento "+type(exc).__name__})
+    if result["test_regressione"]!="SUPERATO":
+        errors.append(f"Network footnote {width}: contrasto renderizzato assente o sotto 4.5:1")
+    return result
+
+def phase32_summary(report):
+    checks=[p["regressione_footnote"] for p in report["pages"] if "regressione_footnote" in p]
+    rows=[r for p in report["pages"] for r in p.get("residui_collaudo14",[])]
+    return {"riferimento_collaudo14":{"run":49773125056,"commit":"3c9cb1b2277a2d4d58516d3ba3ec9e356dbbd363",
+            "sha256_zip":"bad4889876424957d4fe409c14fbb477ae304a5eac5568be8f961f76e0684749",
+            "occorrenze":306,"selettori":66,"target_sfondo":204,"campioni_sopra":165,"campioni_sotto":2,
+            "residui":37,"violazioni_axe":0,"errori":0},
+        "regressione_footnote":checks,"residui_attesi":len(RESIDUAL_14),"residui_registrati":len(rows),
+        "residui_con_dom":sum("diagnostica_dom" in r for r in rows),
+        "residui_con_png":sum("evidenza_png" in r for r in rows),
+        "ricampionati":len([r for r in rows if "nuovo_campionamento" in r]),
+        "ricampionamenti_misurabili":sum("minimo" in r.get("nuovo_campionamento",{}) for r in rows),
+        "motivi_storici":dict(Counter(r["motivo_collaudo14"] for r in rows)),
+        "nota":"Esiti manuali conservati; verifica della nota indipendente da axe, in stato normale e nelle due viewport."}
+
 def main():
     OUT.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -359,8 +811,12 @@ def main():
                 }""")
                 diagnostics=contrast_diagnostics(page, axe)
                 samples=rendered_diagnostics(page,diagnostics,f"{Path(name).stem}-{width}",evidence_budget)
-                report["pages"].append({"page":name,"viewport":width,"axe":axe,"metrics":metrics,
-                                        "diagnostica_contrasto":diagnostics,"campioni_sfondo_fase31":samples})
+                record={"page":name,"viewport":width,"axe":axe,"metrics":metrics,
+                        "diagnostica_contrasto":diagnostics,"campioni_sfondo_fase31":samples,
+                        "residui_collaudo14":residual_evidence(page,name,width)}
+                if name=="network-professionale.html":
+                    record["regressione_footnote"]=footnote_regression(page,width,errors)
+                report["pages"].append(record)
                 if not {"DM Sans","Manrope"}.issubset(set(metrics["fonts"])): errors.append(f"{name} {width}: font locali non caricati")
                 if not any(r["path"].endswith(".woff2") for r in metrics["font_resources"]): errors.append(f"{name} {width}: font WOFF2 non caricati")
                 unsafe=page.locator('a[target="_blank"]').evaluate_all("""links => links.filter(a=>!a.relList.contains("noopener")&&!a.relList.contains("noreferrer")).length""")
@@ -388,6 +844,12 @@ def main():
     for key in ("title","description"):
         counts=Counter(p["metrics"][key] for p in report["pages"] if p["viewport"]==390)
         if any(n>1 for n in counts.values()): errors.append("Metadati duplicati: "+key)
+    report["riepilogo_fase32"]=phase32_summary(report)
+    if len(report["riepilogo_fase32"]["regressione_footnote"])!=2:
+        errors.append("Test obbligatorio Network footnote mancante")
+    if report["riepilogo_fase32"]["residui_registrati"]!=len(RESIDUAL_14):
+        errors.append("Inventario residui collaudo 14 incompleto")
+    print("FASE 3.2", {k:v for k,v in report["riepilogo_fase32"].items() if k not in ("regressione_footnote","riferimento_collaudo14")})
     report["errors"]=errors
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
