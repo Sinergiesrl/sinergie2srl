@@ -48,6 +48,7 @@ METRICS_JS=r"""()=>{
   }
   return {navigation:n?{ttfb_ms:Math.round(n.responseStart-n.startTime),dom_ms:Math.round(n.domContentLoadedEventEnd),
       load_ms:Math.round(n.loadEventEnd),transfer_bytes:n.transferSize}:null,
+    risorse:rs.map(e=>({path:new URL(e.name).pathname,tipo:e.initiatorType,transfer:e.transferSize||0,encoded:e.encodedBodySize||0,decoded:e.decodedBodySize||0})),
     resource_count:rs.length,resource_transfer_bytes:rs.reduce((a,e)=>a+(e.transferSize||0),0),
     font_resources:rs.filter(e=>/\.(woff2|ttf)(?:[?#]|$)/i.test(e.name)).map(e=>new URL(e.name).pathname),
     fonts_loaded:[...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family),
@@ -88,6 +89,32 @@ LAYOUT_JS=r"""()=>({width:innerWidth,client:document.documentElement.clientWidth
 AXE_JS=r"""async()=>{const r=await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}});
  return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)})),
  incomplete:r.incomplete.map(v=>({id:v.id,targets:v.nodes.map(n=>n.target)})),passes:r.passes.length};}"""
+
+TARGETS_JS=r"""()=>{
+ const selector='a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[tabindex]';
+ const visible=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();
+ return r.width>0&&r.height>0&&s.visibility==='visible'&&s.display!=='none'&&!e.closest('[inert],[hidden]')};
+ const all=[...document.querySelectorAll(selector)].filter(e=>visible(e)&&!e.disabled&&e.tabIndex>=0);
+ const desc=e=>({tag:e.tagName,id:e.id,classe:String(e.className),testo:(e.getAttribute('aria-label')||e.innerText||e.getAttribute('name')||'').trim().slice(0,100)});
+ const targets=all.map(e=>{const r=e.getBoundingClientRect();return {e,r,cx:r.x+r.width/2,cy:r.y+r.height/2,small:r.width<24||r.height<24}});
+ const small=targets.filter(t=>t.small).map(t=>{
+  const near=targets.filter(u=>u!==t&&!t.e.contains(u.e)&&!u.e.contains(t.e)).filter(u=>{
+   if(u.small)return Math.hypot(u.cx-t.cx,u.cy-t.cy)<24;
+   const dx=Math.max(u.r.left-t.cx,0,t.cx-u.r.right),dy=Math.max(u.r.top-t.cy,0,t.cy-u.r.bottom);
+   return Math.hypot(dx,dy)<12;
+  });
+  return {...desc(t.e),width:t.r.width,height:t.r.height,vicini:near.map(u=>desc(u.e)),
+          inline:getComputedStyle(t.e).display==='inline',stato:'DA VERIFICARE'};
+ });
+ return {totali:targets.length,sotto24:small,nota:'Geometria indicativa; eccezioni inline, equivalenti, agente utente e forme reali da valutare manualmente.'};
+}"""
+PLACEHOLDER_JS=r"""()=>{
+ const e=document.querySelector('#message');if(!e)return null;
+ const s=getComputedStyle(e),p=getComputedStyle(e,'::placeholder');
+ return {testo:e.getAttribute('placeholder'),colore:p.color,opacita:p.opacity,
+ sfondo:s.backgroundColor,immagine_sfondo:s.backgroundImage,colore_testo:s.color,
+ font_px:s.fontSize,stato:'DA VERIFICARE'};
+}"""
 
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -316,7 +343,7 @@ def checklist(report):
     (OUT/"checklist-prepubblicazione.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
 
 def main():
-    report={"fase":"4.0","riferimento_collaudo21":{"run":49799759462,"commit":"4e38cd2beb72f5ab2be6944dbcd92d9a6d854b51",
+    report={"fase":"4.1","riferimento_collaudo21":{"run":49799759462,"commit":"4e38cd2beb72f5ab2be6944dbcd92d9a6d854b51",
       "sha256_zip":"dff75804b9b6ac467e3067f8e985e3a4fdd8fcdf1968133255f6d2357223ae2c","sr":104,"faq":32,"scenari_layout":138,"violazioni_axe":0},
       "pages":[],"functional":[],"performance_samples":[],"engine_versions":{},"hard_errors":[],"review":[],"external_requests":[],
       "seo_static":{"sitemap_count":len(SITEMAP),"sitemap_unique":len(SITEMAP)==len(set(SITEMAP)),
@@ -371,6 +398,8 @@ def main():
                                 row["status"]=res.status
                                 row["layout"]=page.evaluate(LAYOUT_JS)
                                 row["seo"]=page.evaluate(SEO_JS)
+                                row["target_size_fase41"]=page.evaluate(TARGETS_JS)
+                                if name=="parliamone.html":row["placeholder_fase41"]=page.evaluate(PLACEHOLDER_JS)
                                 row["seo_evidenza"]=seo_assess(name,row["seo"])
                                 row["performance"]=page.evaluate(METRICS_JS)
                                 if name in KEY_PAGES and width in (390,1440):
