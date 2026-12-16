@@ -1305,6 +1305,301 @@ def selftest_keyboard(browser):
     finally:
         context.close()
 
+# Fase 3.6: contrasto complementare su render indipendenti e interazioni reali.
+# Il metodo non sostituisce le maschere precedenti e non promuove il CSV a conformita.
+INDEPENDENT_TEXT_JS=r"""e=>{
+  const s=getComputedStyle(e), r=e.getBoundingClientRect();
+  const fg=/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(s.webkitTextFillColor);
+  const rects=[],text=[],chain=[],flags=[];
+  for(const n of e.childNodes)if(n.nodeType===3&&n.textContent.trim()){
+    text.push(n.textContent.trim());const range=document.createRange();range.selectNodeContents(n);
+    for(const b of range.getClientRects())if(b.width&&b.height){
+      let scoperto=true;
+      for(const fx of [.1,.5,.9])for(const fy of [.1,.5,.9]){
+        const hit=document.elementFromPoint(b.x+b.width*fx,b.y+b.height*fy);
+        if(!hit||(hit!==e&&!e.contains(hit)))scoperto=false;
+      }
+      rects.push({x:b.x,y:b.y,w:b.width,h:b.height,scoperto});
+    }
+  }
+  for(let n=e;n;n=n.parentElement){
+    const c=getComputedStyle(n);
+    chain.push({tag:n.tagName,bg:c.backgroundColor,image:c.backgroundImage,
+      size:c.backgroundSize,position:c.backgroundPosition,blend:c.backgroundBlendMode,
+      opacity:c.opacity,filter:c.filter,backdrop:c.backdropFilter,mix:c.mixBlendMode,mask:c.maskImage});
+    if(c.opacity!=='1'||c.filter!=='none'||c.backdropFilter!=='none'||c.mixBlendMode!=='normal'||c.maskImage!=='none')
+      flags.push('compositing non isolabile');
+    if(c.backgroundClip.includes('text')||c.webkitBackgroundClip.includes('text'))flags.push('background-clip text');
+  }
+  if(!fg||s.visibility!=='visible'||s.webkitTextStrokeWidth!=='0px'||!rects.length)
+    flags.push('fill, contorno o geometria non supportati');
+  if(rects.some(b=>!b.scoperto||b.x<r.x-1||b.y<r.y-1||b.x+b.w>r.right+1||b.y+b.h>r.bottom+1))
+    flags.push('rettangolo testuale occultato o fuori target');
+  return {fg:fg?fg.slice(1).map(Number):null,font_px:parseFloat(s.fontSize),peso:parseFloat(s.fontWeight),
+    rects,text,chain,flags,ombra:s.textShadow,aria_hidden:!!e.closest('[aria-hidden=true]'),
+    href:e.closest('a')?.getAttribute('href')||null};
+}"""
+BACKGROUND_RECT_RATIO_JS=r"""async({png,fg,rects,geometry,threshold})=>{
+  const b=await createImageBitmap(new Blob([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],{type:'image/png'}));
+  const c=document.createElement('canvas');c.width=b.width;c.height=b.height;
+  const g=c.getContext('2d');g.drawImage(b,0,0);b.close();
+  const {data,width,height}=g.getImageData(0,0,c.width,c.height);
+  const lum=v=>v.slice(0,3).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4;})
+    .reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+  const f=lum(fg),seen=new Set();let worst=null,below=0,maximum=0;
+  for(const r of rects){
+    const x0=Math.floor(r.x)-Math.floor(geometry.x),y0=Math.floor(r.y)-Math.floor(geometry.y);
+    const x1=Math.ceil(r.x+r.w)-Math.floor(geometry.x),y1=Math.ceil(r.y+r.h)-Math.floor(geometry.y);
+    if(x0<0||y0<0||x1>width||y1>height)return {motivo:'rettangolo non interamente acquisito'};
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+      const i=y*width+x;if(seen.has(i))continue;seen.add(i);
+      if(data[i*4+3]!==255)return {motivo:'sfondo pixel non opaco'};
+      const rgb=Array.from(data.slice(i*4,i*4+3)),l=lum(rgb),ratio=(Math.max(f,l)+.05)/(Math.min(f,l)+.05);
+      if(!worst||ratio<worst.rapporto)worst={rapporto:ratio,sfondo_rgb:rgb,x_css:x,y_css:y};
+      if(ratio<threshold)below++;maximum=Math.max(maximum,ratio);
+    }
+  }
+  if(!worst)return {motivo:'nessun pixel nel rettangolo'};
+  return {minimo_base:worst,massimo_base:maximum,pixel_rettangoli:seen.size,pixel_sotto_soglia_base:below,
+    soglia_indicativa:threshold,indicazione:worst.rapporto>=threshold?'base sopra soglia su interi rettangoli':'base sotto soglia: riesame visivo'};
+}"""
+
+def independent_contrast_audit(page,origin,name,width):
+    if name!="chi-siamo.html" or width!=390:return []
+    results=[]
+    for i,(target,path,reason) in enumerate(RESIDUAL_16,1):
+        selector=target+"".join(f" > :nth-child({n})" for n in path)
+        row={"target":[target],"path":path,"selettore":selector,"stato_manuale":"DA VERIFICARE",
+             "metodo":"due render originali e due sfondi indipendenti, senza ripristino; minimo su tutti i pixel dei rettangoli di testo, senza ombre"}
+        results.append(row)
+        try:
+            def capture(hide):
+                page.goto(origin+"/"+name,wait_until="load")
+                page.evaluate("document.fonts.ready")
+                page.mouse.move(0,0)
+                loc=page.locator(selector)
+                if loc.count()!=1:raise RuntimeError("target assente/ambiguo")
+                shot,geom=fixed_viewport_capture(page,loc)
+                meta=loc.evaluate(INDEPENDENT_TEXT_JS)
+                if meta["flags"]:raise RuntimeError("; ".join(meta["flags"]))
+                # Escludere tutti i glifi del target, non gli sfondi o il layout.
+                # Anche i discendenti vengono nascosti per non contaminare il rettangolo del testo misto.
+                if hide:
+                    loc.evaluate("""e=>[e,...e.querySelectorAll('*')].forEach(n=>{
+                      n.style.setProperty('-webkit-text-fill-color','transparent','important');
+                      n.style.setProperty('text-shadow','none','important');
+                    })""")
+                    verified=loc.evaluate("""e=>[e,...e.querySelectorAll('*')].every(n=>{
+                      const s=getComputedStyle(n);return s.webkitTextFillColor==='rgba(0, 0, 0, 0)'&&s.textShadow==='none';
+                    })""")
+                    if not verified:raise RuntimeError("glifi non nascosti")
+                    after=loc.evaluate(INDEPENDENT_TEXT_JS)
+                    for key in ("rects","chain","text","font_px","peso"):
+                        if after[key]!=meta[key]:raise RuntimeError("sfondo/geometria variati durante isolamento")
+                return shot(),geom,meta
+            a,ga,ma=capture(False)
+            b,gb,mb=capture(False)
+            bg1,gc,mc=capture(True)
+            bg2,gd,md=capture(True)
+            if not (ga==gb==gc==gd and ma==mb==mc==md):
+                raise RuntimeError("render indipendenti non equivalenti in geometria o stili")
+            row["stili_e_geometria"]=ma
+            row["geometria"]=ga
+            row["stabilita_originali"]=pixel_diff(page,a,b)
+            row["stabilita_sfondi"]=pixel_diff(page,bg1,bg2)
+            row["differenza_originale_sfondo"]=pixel_diff(page,a,bg1)
+            evidence=[]
+            for suffix,data in (("originale",a),("originale-2",b),("sfondo",bg1),("sfondo-2",bg2)):
+                filename=f"fase36-chi-siamo-390-{i}-{suffix}.png"
+                (OUT/filename).write_bytes(data);evidence.append(filename)
+            row["evidenze_png"]=evidence
+            if ma["aria_hidden"]:
+                row["simbolo"]={"candidato_ridondante":page.get_by_role("link",name="Conosci il network",exact=True).count()==1
+                                and ma["href"]=="network-professionale.html",
+                                "nota":"Verificare il significato della freccia con revisione umana; aria-hidden non dimostra decorativita."}
+            if not(row["stabilita_originali"].get("identico") and row["stabilita_sfondi"].get("identico")
+                   and row["differenza_originale_sfondo"].get("pixel_diversi",0)>0):
+                row["motivo"]="render indipendenti non stabili o isolamento senza differenze"
+                continue
+            threshold=3 if ma["aria_hidden"] or ma["font_px"]>=24 or (ma["font_px"]>=56/3 and ma["peso"]>=700) else 4.5
+            row["misura_complementare"]=page.evaluate(BACKGROUND_RECT_RATIO_JS,{
+                "png":base64.b64encode(bg1).decode("ascii"),"fg":ma["fg"],"rects":ma["rects"],
+                "geometry":ga,"threshold":threshold})
+        except Exception as exc:
+            row["motivo"]="diagnostica complementare incompleta: "+str(exc).splitlines()[0][:240]
+    return results
+
+def interaction_audit36(page,origin,name,width):
+    # Campione di template condivisi, non la totalita degli stati possibili.
+    if name not in ("index.html","chi-siamo.html","servizi.html","parliamone.html"):return {}
+    result={"stato_manuale":"DA VERIFICARE","menu":{}}
+    prefix=f"fase36-{Path(name).stem}-{width}"
+    def fresh():
+        page.goto(origin+"/"+name,wait_until="load")
+        page.evaluate("document.fonts.ready")
+    def focus():return page.evaluate(FOCUS_ACTIVE_JS)
+    def is_active(selector):
+        loc=page.locator(selector)
+        return loc.count()==1 and loc.evaluate("(e)=>e===document.activeElement")
+    def tab_to(selector,limit=80):
+        if is_active(selector):return True
+        for _ in range(limit):
+            page.keyboard.press("Tab")
+            if is_active(selector):return True
+        return False
+    def screenshot(label):
+        filename=prefix+"-"+label+".png"
+        page.screenshot(path=str(OUT/filename),animations="disabled",scale="css",caret="hide")
+        return filename
+    def expanded(selector):
+        return page.locator(selector).get_attribute("aria-expanded")=="true"
+    try:
+        fresh()
+        nav=".nav-toggle";sub=".services-toggle"; links="#services-submenu a"
+        menu=result["menu"]
+        menu["submenu_chiuso_iniziale"]=not expanded(sub) and not page.locator("#services-submenu").is_visible()
+        if width==390:
+            menu["mobile_raggiunto_tab"]=tab_to(nav)
+            if menu["mobile_raggiunto_tab"]:
+                page.keyboard.press("Space")
+                menu["mobile_aperto_space"]=expanded(nav) and page.locator("#main-nav").is_visible()
+        menu["submenu_raggiunto_tab"]=tab_to(sub)
+        if menu["submenu_raggiunto_tab"]:
+            page.keyboard.press("Enter")
+            menu["submenu_aperto_enter"]=expanded(sub) and page.locator("#services-submenu").is_visible()
+            menu["evidenza_aperto"]=screenshot("submenu-aperto")
+            observed=[]
+            if menu["submenu_aperto_enter"]:
+                for k in range(page.locator(links).count()):
+                    page.keyboard.press("Tab")
+                    loc=page.locator(links).nth(k)
+                    observed.append({"href":loc.get_attribute("href"),"focus":focus(),
+                        "ordine_atteso":loc.evaluate("(e)=>e===document.activeElement")})
+                menu["link_submenu"]=observed
+                page.keyboard.press("Shift+Tab")
+                menu["shift_tab_link_precedente"]=page.locator(links).nth(max(0,len(observed)-2)).evaluate("(e)=>e===document.activeElement")
+                page.keyboard.press("Escape")
+                menu["submenu_chiuso_escape"]=not expanded(sub) and not page.locator("#services-submenu").is_visible()
+                menu["focus_dopo_escape"]=focus()
+                menu["focus_su_toggle_visibile"]=bool((is_active(sub) and page.locator(sub).is_visible()) or
+                    (width==390 and is_active(nav) and page.locator(nav).is_visible()))
+                if width==390:menu["mobile_chiuso_con_escape_submenu"]=not expanded(nav)
+                menu["evidenza_escape"]=screenshot("submenu-escape")
+            # Ripartire da pagina pulita e attivare un link interno con Enter.
+            fresh()
+            if width==390 and tab_to(nav):page.keyboard.press("Enter")
+            if tab_to(sub):
+                page.keyboard.press("Space")
+                menu["submenu_aperto_space"]=expanded(sub) and page.locator("#services-submenu").is_visible()
+                if menu["submenu_aperto_space"] and tab_to(links+'[href="servizi.html#servizi-imprese"]'):
+                    page.keyboard.press("Enter")
+                    try:page.wait_for_url("**/servizi.html#servizi-imprese",timeout=3000)
+                    except Exception:pass
+                    menu["link_interno_enter"]=page.url==origin+"/servizi.html#servizi-imprese"
+        if width==390:
+            fresh()
+            if tab_to(nav):
+                page.keyboard.press("Enter")
+                page.keyboard.press("Tab")
+                menu["focus_dentro_nav"]=page.evaluate("()=>!!document.activeElement.closest('#main-nav')")
+                page.keyboard.press("Escape")
+                menu["mobile_escape_arresto"]=not expanded(nav) and is_active(nav)
+                page.keyboard.press("Tab")
+                menu["mobile_chiuso_tab_non_entra"]=not page.evaluate("()=>!!document.activeElement.closest('#main-nav')")
+    except Exception as exc:
+        result["menu"]["motivo"]="test menu incompleto: "+type(exc).__name__+": "+str(exc).splitlines()[0][:160]
+    if name!="parliamone.html":return result
+    form=result["modulo"]={"invio_email_non_esercitato":True,"clipboard_simulata":True}
+    try:
+        fresh()
+        # Dati sintetici, nessuna clipboard reale. Il submit viene esercitato solo a consenso assente.
+        page.evaluate("""()=>{window.__audit36Drafts=[];
+          Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+             writeText:async text=>{window.__audit36Drafts.push(text);if(window.__audit36Reject)throw Error('test fallback');}
+          }});
+        }""")
+        form["select_tab"]=tab_to("#service")
+        if form["select_tab"]:
+            initial=page.locator("#service").input_value()
+            page.keyboard.press("End")
+            form["select_tastiera_modificato"]=page.locator("#service").input_value()!=initial
+            page.keyboard.press("Escape")
+        form["textarea_tab"]=tab_to("#message")
+        if form["textarea_tab"]:
+            page.keyboard.type("TEST LOCALE ACCESSIBILITA")
+            form["textarea_digitazione"]=page.locator("#message").input_value()=="TEST LOCALE ACCESSIBILITA"
+        form["consenso_tab"]=tab_to("#privacy-check")
+        if form["consenso_tab"] and not page.locator("#privacy-check").is_checked():
+            form["submit_tab"]=tab_to("#contact-form button[type=submit]")
+            if form["submit_tab"]:
+                page.keyboard.press("Enter")
+                form["errore_consenso_visibile"]=page.locator("#contact-error").is_visible()
+                form["focus_restituito_consenso"]=is_active("#privacy-check")
+                form["evidenza_errore"]=screenshot("modulo-errore")
+            if is_active("#privacy-check"):
+                page.keyboard.press("Space")
+                form["consenso_space"]=page.locator("#privacy-check").is_checked()
+                form["errore_rimosso"]=not page.locator("#contact-error").is_visible()
+                form["copia_tab"]=tab_to("#copy-contact")
+                if form["copia_tab"] and form["consenso_space"]:
+                    page.keyboard.press("Enter")
+                    page.wait_for_timeout(100)
+                    drafts=page.evaluate("window.__audit36Drafts")
+                    form["bozza_copiata_simulata"]=bool(drafts and "TEST LOCALE ACCESSIBILITA" in drafts[-1]
+                        and page.locator("#service").input_value() in drafts[-1] and "info@sinergie2srl.it" in drafts[-1])
+                    form["status_copia"]=page.locator("#contact-copy-status").inner_text()
+                    page.evaluate("window.__audit36Reject=true")
+                    page.keyboard.press("Space")
+                    field=page.locator("#contact-copy-fallback")
+                    try:field.wait_for(state="visible",timeout=2000)
+                    except Exception:pass
+                    form["fallback_visibile"]=field.count()==1 and field.is_visible()
+                    if form["fallback_visibile"]:
+                        form["fallback_focus"]=is_active("#contact-copy-fallback")
+                        form["fallback_readonly"]=field.get_attribute("readonly") is not None
+                        form["fallback_testo_corretto"]=field.input_value()==drafts[-1] if drafts else False
+                        form["evidenza_fallback"]=screenshot("modulo-fallback")
+    except Exception as exc:
+        form["motivo"]="test modulo incompleto: "+type(exc).__name__+": "+str(exc).splitlines()[0][:160]
+    return result
+
+def phase36_summary(report):
+    rows=[r for p in report["pages"] for r in p.get("contrasto_complementare_fase36",[])]
+    actions=[p for p in report["pages"] if p.get("interazioni_fase36")]
+    return {"riferimento_collaudo18":{"run":49791280144,"commit":"ffb5a09877d6e23c14b0b000f2eae5d530712f42",
+       "sha256_zip":"031b7c0996f46b290d2dbd6f702d6214ec602d2ede9d4dd8317a0f8a65623073",
+       "skip_rendering":46,"stop_tab":1043,"occultamenti":0,"violazioni_axe":0,"errori":0,
+       "segmenti_residui":5,"misurabili":0,"stabili_prima":15,"rapporti_footnote":[5.165356491614754,5.210437279238989]},
+       "segmenti_registrati":len(rows),
+       "misure_complementari":sum("minimo_base" in r.get("misura_complementare",{}) for r in rows),
+       "misure_base_sopra_soglia":sum(r.get("misura_complementare",{}).get("indicazione","").startswith("base sopra") for r in rows),
+       "interazioni_pagine_viewport":len(actions),
+       "menu": [{"pagina":p["page"],"viewport":p["viewport"],"esiti":{
+          k:v for k,v in p["interazioni_fase36"]["menu"].items() if isinstance(v,bool) or k=="motivo"},
+          "link_visitati_in_ordine":sum(x["ordine_atteso"] for x in p["interazioni_fase36"]["menu"].get("link_submenu",[]))}
+          for p in actions],
+       "moduli":[{"viewport":p["viewport"],**p["interazioni_fase36"]["modulo"]} for p in actions if "modulo" in p["interazioni_fase36"]],
+       "nota":"Risultati indicativi del contrasto base senza ombre e delle interazioni campionate; nessuna conformita automatica. "
+              "Clipboard simulata; non viene verificato invio o apertura programma email."}
+
+def selftest_complementary36(browser):
+    context=browser.new_context(viewport={"width":390,"height":844},reduced_motion="reduce")
+    try:
+        page=context.new_page()
+        page.set_content("""<style>body{background:white;color:black}p{margin:20px}</style><p>TEST</p>""")
+        loc=page.locator("p")
+        capture,geom=fixed_viewport_capture(page,loc)
+        meta=loc.evaluate(INDEPENDENT_TEXT_JS)
+        assert not meta["flags"]
+        loc.evaluate("(e)=>e.style.setProperty('-webkit-text-fill-color','transparent','important')")
+        bg=capture()
+        for fg,expected in (([0,0,0],21),([255,255,255],1)):
+            check=page.evaluate(BACKGROUND_RECT_RATIO_JS,{"png":base64.b64encode(bg).decode("ascii"),
+                "fg":fg,"rects":meta["rects"],"geometry":geom,"threshold":4.5})
+            assert abs(check["minimo_base"]["rapporto"]-expected)<.01
+        print("SELF-TEST FASE 3.6: rettangoli sfondo 21:1 e 1:1")
+    finally:context.close()
+
 def main():
     OUT.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -1318,6 +1613,7 @@ def main():
             selftest_rendered(browser)
             selftest_segments(browser)
             selftest_keyboard(browser)
+            selftest_complementary36(browser)
             evidence_budget=[12,4]
             names=sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html")
             for width,name in [(width,name) for width in (390,1440) for name in names]:
@@ -1361,6 +1657,8 @@ def main():
                 for v in axe["violations"]:
                     print("ACCESSIBILITA",name,width,v["id"],v["impact"],len(v["nodes"]))
                 print("RISORSE",name,width,metrics["resource_count"],metrics["transfer_bytes"],"byte",metrics["load_ms"],"ms")
+                record["contrasto_complementare_fase36"]=independent_contrast_audit(page,origin,name,width)
+                record["interazioni_fase36"]=interaction_audit36(page,origin,name,width)
                 ctx.close()
             ctx=browser.new_context()
             for p in OLD:
@@ -1397,6 +1695,8 @@ def main():
     print("FASE 3.4",{k:v for k,v in report["riepilogo_fase34"].items() if k!="riferimento_collaudo16"})
     report["riepilogo_fase35"]=phase35_summary(report)
     print("FASE 3.5",{k:v for k,v in report["riepilogo_fase35"].items() if k!="riferimento_collaudo17"})
+    report["riepilogo_fase36"]=phase36_summary(report)
+    print("FASE 3.6",report["riepilogo_fase36"])
     report["errors"]=errors
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
