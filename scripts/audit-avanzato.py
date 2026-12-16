@@ -1862,6 +1862,264 @@ def selftest_layout37(browser):
         print("SELF-TEST FASE 3.7: crop esteso, overflow, raddoppio font e spaziatura")
     finally:context.close()
 
+# Fase 3.8: verifica semantica dei candidati layout e stati espansi.
+# Non escludere silenziosamente gli sr-only dal report geometrico:
+# correlare per chiave DOM e scenario soltanto dopo esame del nome accessibile.
+SR_ONLY_JS38=r"""e=>{
+  const key=n=>{const p=[];for(let v=n;v&&v!==document.body;v=v.parentElement)
+    p.unshift([...v.parentElement.children].indexOf(v)+1);return p.join('.')};
+  const s=getComputedStyle(e),b=e.getBoundingClientRect(),a=e.closest('a[href]');
+  const suffix=e.textContent.trim(),label=a?[...a.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent.trim()).join(' ').trim():'';
+  const heading=a?.closest('article')?.querySelector('h3')?.textContent.trim()||'';
+  const clip=s.clip.replace(/\s/g,'');
+  const hiddenAncestor=!!e.closest('[aria-hidden=true],[hidden],[inert]');
+  const styleHidden=[e,...(function(n){const p=[];while(n.parentElement){n=n.parentElement;p.push(n)}return p})(e)]
+    .some(n=>{const c=getComputedStyle(n);return c.display==='none'||c.visibility==='hidden'||c.contentVisibility==='hidden'});
+  let local=false;try{local=!!a&&new URL(a.href,location.href).origin===location.origin}catch(_){}
+  return {key:key(e),suffix,label,heading,href:a?.getAttribute('href')||null,
+    intenzionalmente_ritagliato:s.position==='absolute'&&b.width<=1.01&&b.height<=1.01&&
+      s.overflowX==='hidden'&&s.overflowY==='hidden'&&/^rect\(0px,0px,0px,0px\)$/.test(clip),
+    stili:{position:s.position,clip:s.clip,overflowX:s.overflowX,overflowY:s.overflowY,w:b.width,h:b.height},
+    non_escluso_da_aria_e_dom:!hiddenAncestor&&!styleHidden,span_non_focusabile:e.tabIndex<0,
+    link_focusabile:!!a&&a.tabIndex>=0,href_locale:local};
+}"""
+DOM_KEY_JS38=r"""e=>{const p=[];for(let n=e;n&&n!==document.body;n=n.parentElement)
+    p.unshift([...n.parentElement.children].indexOf(n)+1);return p.join('.')}"""
+
+def normalized38(value):
+    return " ".join((value or "").split())
+
+def modes38(width):
+    return [("normale",width,844),("testo200",width,844),("spaziatura",width,844),
+            ("reflow320",320,844) if width==390 else ("zoom200_viewport",720,422)]
+
+def sr_only_audit38(ctx,origin,name,width):
+    if name!="servizi.html":return []
+    import re
+    rows=[]
+    page=ctx.new_page()
+    try:
+        for mode,w,h in modes38(width):
+            case={"scenario":mode,"viewport_base":width,"viewport_test":w,"stato_manuale":"DA VERIFICARE","elementi":[]}
+            rows.append(case)
+            try:
+                page.set_viewport_size({"width":w,"height":h})
+                page.goto(origin+"/"+name,wait_until="load")
+                page.evaluate("document.fonts.ready")
+                case["override"]=page.evaluate(LAYOUT_OVERRIDE_JS,mode)
+                page.evaluate("document.fonts.ready")
+                page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                spans=page.locator(".sr-only")
+                case["inventario"]=spans.count()
+                for i in range(spans.count()):
+                    s=spans.nth(i);data=s.evaluate(SR_ONLY_JS38)
+                    case["elementi"].append(data)
+                    topic=normalized38(data["suffix"]).lstrip(":").strip()
+                    visible=normalized38(data["label"])
+                    data["argomento"]=topic
+                    if not visible or not topic or not data["href"]:
+                        data["motivo"]="etichetta o collegamento non determinabile";continue
+                    data["coerente_titolo_scheda"]=topic==normalized38(data["heading"])
+                    # Non dedurre il nome accessibile dal DOM: verificarlo con get_by_role.
+                    # Il parser tollera solo gli spazi variabili intorno ai due punti.
+                    pattern=re.compile(r"^"+re.escape(visible)+r"\s*:\s*"+re.escape(topic)+r"$")
+                    by_role=page.get_by_role("link",name=pattern)
+                    data["nome_atteso"]=visible+": "+topic
+                    data["nome_accessibile_univoco"]=by_role.count()==1
+                    parent=s.locator("xpath=ancestor::a[1]")
+                    data["nome_accessibile_corrisponde_al_link"]=parent.and_(by_role).count()==1
+                    data["snapshot_accessibile"]=parent.aria_snapshot(timeout=3000)
+                    data["esito_semantico_indicativo"]=all(data.get(k,False) for k in (
+                        "intenzionalmente_ritagliato","non_escluso_da_aria_e_dom","span_non_focusabile",
+                        "link_focusabile","href_locale","coerente_titolo_scheda","nome_accessibile_univoco",
+                        "nome_accessibile_corrisponde_al_link"))
+                # Tutti i link target hanno un nome distinto, non solo il CTA generico.
+                names=[x.get("nome_atteso") for x in case["elementi"]]
+                case["nomi_distinti"]=len(names)==len(set(names)) and None not in names
+                case["nomi_accessibili_verificati"]=sum(x.get("esito_semantico_indicativo",False) for x in case["elementi"])
+            except Exception as exc:
+                case["motivo"]="test sr-only incompleto: "+type(exc).__name__+": "+str(exc).splitlines()[0][:200]
+    finally:page.close()
+    return rows
+
+def faq_audit38(ctx,origin,name,width):
+    if name!="come-lavoriamo.html":return []
+    rows=[];baseline=None
+    page=ctx.new_page()
+    try:
+        for mode,w,h in modes38(width):
+            case={"scenario":mode,"viewport_base":width,"viewport_test":w,"stato_manuale":"DA VERIFICARE","faq":[]}
+            rows.append(case)
+            try:
+                page.set_viewport_size({"width":w,"height":h})
+                page.goto(origin+"/"+name,wait_until="load")
+                page.evaluate("document.fonts.ready")
+                case["override"]=page.evaluate(LAYOUT_OVERRIDE_JS,mode)
+                page.evaluate("document.fonts.ready")
+                details=page.locator(".faq-grid details")
+                case["faq_totali"]=details.count()
+                def active(loc):return loc.evaluate("(e)=>e===document.activeElement")
+                def open_state(loc):return loc.evaluate("(e)=>e.open")
+                def tab_to(loc):
+                    if active(loc):return True
+                    for _ in range(120):
+                        page.keyboard.press("Tab")
+                        if active(loc):return True
+                    return False
+                for i in range(details.count()):
+                    d=details.nth(i);s=d.locator("summary");p=d.locator("p")
+                    item={"indice":i+1,"key_summary":s.evaluate(DOM_KEY_JS38),
+                          "key_risposta":p.evaluate(DOM_KEY_JS38),"domanda":normalized38(s.text_content()),
+                          "risposta":normalized38(p.text_content())}
+                    case["faq"].append(item)
+                    item["chiuso_iniziale"]=not open_state(d)
+                    item["snapshot_chiuso"]=d.aria_snapshot(timeout=3000)
+                    prefix=item["risposta"][:45]
+                    item["risposta_assente_da_albero_chiuso"]=prefix not in normalized38(item["snapshot_chiuso"])
+                    item["raggiunto_tab"]=tab_to(s)
+                    if not item["raggiunto_tab"]:continue
+                    f=page.evaluate(FOCUS_ACTIVE_JS)
+                    item["focus"]=f
+                    item["focus_visibile_indicativo"]=bool(f and f["focus_visible"] and f["punti_scoperti"]>0)
+                    page.keyboard.press("Enter")
+                    item["aperto_enter"]=open_state(d)
+                    item["risposta_visibile"]=p.is_visible()
+                    item["snapshot_aperto"]=d.aria_snapshot(timeout=3000)
+                    item["risposta_nell_albero_aperto"]=prefix in normalized38(item["snapshot_aperto"])
+                    item["focus_dopo_enter"]=active(s)
+                    if item["aperto_enter"]:
+                        page.keyboard.press("Space")
+                        item["chiuso_space"]=not open_state(d)
+                        item["focus_dopo_chiusura"]=active(s)
+                        page.keyboard.press("Space")
+                        item["riaperto_space"]=open_state(d)
+                        item["focus_dopo_riapertura"]=active(s)
+                    # Lasciare aperto per misurare tutte le risposte in uno stato comune.
+                    item["aperto_finale"]=open_state(d)
+                    if i==0:
+                        filename=f"fase38-faq-{width}-{mode}-prima-aperta.png"
+                        page.screenshot(path=str(OUT/filename),animations="disabled",scale="css",caret="hide")
+                        case["evidenza_prima"]=filename
+                keys={item[k] for item in case["faq"] for k in ("key_summary","key_risposta")}
+                layout=page.evaluate(LAYOUT_INSPECT_JS)
+                faq_layout={**layout,"testi":[x for x in layout["testi"] if x["key"] in keys],
+                    "controlli":[x for x in layout["controlli"] if x["key"] in keys]}
+                case["faq_tutti_aperti"]=all(x.get("aperto_finale",False) for x in case["faq"]) and len(case["faq"])==4
+                case["faq_risposte_rilevate"]=sum(x["key"] in {q["key_risposta"] for q in case["faq"]} for x in faq_layout["testi"])
+                case["candidati_faq"]=[x for x in layout["candidati"] if x["key"] in keys]
+                case["overflow_documento_px"]=layout["overflow_documento_px"]
+                case["testi_faq"]=faq_layout["testi"]
+                if mode=="normale":baseline=faq_layout
+                elif baseline is not None:case["confronto_aperto"]=layout_compare37(baseline,faq_layout,mode)
+                filename=f"fase38-faq-{width}-{mode}-tutte-aperte.png"
+                page.screenshot(path=str(OUT/filename),animations="disabled",scale="css",caret="hide")
+                case["evidenza_finale"]=filename
+            except Exception as exc:
+                case["motivo"]="test FAQ incompleto: "+type(exc).__name__+": "+str(exc).splitlines()[0][:200]
+    finally:page.close()
+    return rows
+
+def phase38_summary(report):
+    sr=[c for p in report["pages"] for c in p.get("sr_only_fase38",[])]
+    faq=[c for p in report["pages"] for c in p.get("faq_fase38",[])]
+    elems=[e for c in sr for e in c["elementi"]]
+    questions=[q for c in faq for q in c["faq"]]
+    checks=("chiuso_iniziale","risposta_assente_da_albero_chiuso","raggiunto_tab","focus_visibile_indicativo",
+        "aperto_enter","risposta_visibile","risposta_nell_albero_aperto","focus_dopo_enter","chiuso_space",
+        "focus_dopo_chiusura","riaperto_space","focus_dopo_riapertura","aperto_finale")
+    # Collegare i candidati dei 138 scenari ai nomi accessibili concretamente verificati.
+    # Il dato originario resta immutato; i casi non correlabili restano aperti.
+    candidates=[];missing_faq=[]
+    for p in report["pages"]:
+        sr_index={c["scenario"]:{e["key"] for e in c["elementi"] if e.get("esito_semantico_indicativo")}
+            for c in p.get("sr_only_fase38",[]) if not c.get("motivo")}
+        faq_index={c["scenario"]:{q["key_risposta"] for q in c["faq"] if
+            all(q.get(k,False) for k in checks)} for c in p.get("faq_fase38",[]) if not c.get("motivo")}
+        for l in p.get("layout_fase37",[]):
+            mode=l["scenario"]
+            for x in l.get("diagnostica",{}).get("candidati",[]):
+                candidates.append({"pagina":p["page"],"viewport":p["viewport"],"scenario":mode,
+                    "key":x["key"],"tipo":x["tipo"],
+                    "ricondotto_a_sr_only_verificato":x["key"] in sr_index.get(mode,set())})
+            for x in l.get("confronto",{}).get("dettaglio_testi_non_rilevati",[]):
+                missing_faq.append({"pagina":p["page"],"viewport":p["viewport"],"scenario":mode,"key":x["key"],
+                    "risposta_rilevata_in_stato_aperto_e_interazione":x["key"] in faq_index.get(mode,set())})
+    contrast=[r for p in report["pages"] for r in p.get("contrasto_complementare_fase36",[])]
+    valid=[r for r in contrast if "minimo_base" in r.get("misura_complementare",{})]
+    return {"riferimento_collaudo20":{"run":49794869124,"commit":"223cf67420835ddf5a4abd1e6799a28a69c4df8c",
+       "sha256_zip":"19f5a294102506b6b2e3b52f7e0391c00f2a990d4f57902f17f6a55b5cecd439",
+       "scenari":138,"overflow_documento":0,"candidati_sr_only":87,"testi_faq_non_rilevati":8,
+       "violazioni_axe":0,"rapporti_base":[5.352332658528412,7.805608498361022,9.460496356188846,9.357529396638341,9.357529396638341]},
+       "contrast_base":[{"selettore":r["selettore"],"rapporto":r["misura_complementare"]["minimo_base"]["rapporto"],
+         "soglia":r["misura_complementare"]["soglia_indicativa"],"stato_manuale":"DA VERIFICARE"} for r in valid],
+       "sr_scenari":len(sr),"sr_scenari_completi":sum("motivo" not in c and c.get("inventario")==13 for c in sr),
+       "sr_elementi":len(elems),"sr_elementi_verificati":sum(e.get("esito_semantico_indicativo",False) for e in elems),
+       "faq_scenari":len(faq),"faq_scenari_completi":sum("motivo" not in c and c.get("faq_totali")==4 for c in faq),
+       "faq":len(questions),"faq_interazioni_indicative_complete":sum(all(q.get(k,False) for k in checks) for q in questions),
+       "faq_risposte_rilevate":sum(c.get("faq_risposte_rilevate",0) for c in faq),
+       "faq_scenari_tutti_aperti":sum(c.get("faq_tutti_aperti",False) for c in faq),
+       "faq_scenari_con_candidati":sum(bool(c.get("candidati_faq")) for c in faq),
+       "faq_scenari_con_overflow":sum(c.get("overflow_documento_px",0)>2 for c in faq),
+       "faq_scenari_font_sotto_1_99":sum(c.get("confronto_aperto",{}).get("testi_rapporto_font",{}).get("sotto_1_99",0) for c in faq),
+       "faq_scenari_override_spaziatura_non_raggiunti":sum(c.get("confronto_aperto",{}).get("override_non_raggiunti",0) for c in faq),
+       "candidati_layout_correlati":sum(x["ricondotto_a_sr_only_verificato"] for x in candidates),
+       "candidati_layout_totali_dettagliati":len(candidates),"candidati_layout":candidates,
+       "testi_non_rilevati_correlati_faq":sum(x["risposta_rilevata_in_stato_aperto_e_interazione"] for x in missing_faq),
+       "testi_non_rilevati_totali_dettagliati":len(missing_faq),"testi_non_rilevati":missing_faq,
+       "nota":"La correlazione conserva i candidati originali; aria snapshot e get_by_role non sostituiscono "
+              "un lettore di schermo. FAQ aperte con tastiera, font-size e viewport simulati, nessuna dichiarazione di conformita."}
+
+def evidence_matrix38(report):
+    # Registro dei risultati, non dichiarazione di conformita o sostituto del CSV manuale.
+    s34=report["riepilogo_fase34"];s35=report["riepilogo_fase35"];s36=report["riepilogo_fase36"]
+    s37=report["riepilogo_fase37"];s38=report["riepilogo_fase38"]
+    incomplete=sum(len(v["targets"]) for p in report["pages"] for v in p["axe"]["incomplete"])
+    def row(sc,title,evidence,remaining):
+        return {"criterio":sc,"titolo":title,"evidenza":evidence,"residuo":remaining,"stato":"EVIDENZA PARZIALE - DA VERIFICARE"}
+    return {"standard":"WCAG 2.2 AA","conformita_dichiarata":False,"occorrenze_registro_manual":incomplete,
+      "violazioni_axe":report["accessibility_violations"],"errori_audit":len(report["errors"]),
+      "criteri":[
+      row("1.4.3","Contrasto minimo",s38["contrast_base"],"Contrast base senza ombre, altri stati e verifica manuale 306 occorrenze"),
+      row("1.4.4","Ingrandimento del testo",{"scenari":s37["riepilogo_scenari"]["testo200"],"faq":s38["faq_scenari_tutti_aperti"]},"Zoom nativo e altri browser"),
+      row("1.4.10","Reflow",s37["riepilogo_scenari"]["reflow320"],"Controllo visivo completo, eccezioni e zoom nativo"),
+      row("1.4.12","Spaziatura",s37["riepilogo_scenari"]["spaziatura"],"Controllo visivo e stati dinamici"),
+      row("2.1.1","Tastiera",{"stop":s34["stop_tab_osservati"],"faq":s38["faq_interazioni_indicative_complete"],"menu":s36["menu"]},"Interazioni ulteriori e tecnologie assistive"),
+      row("2.1.2","Nessun intrappolamento tastiera",s34["fine_sequenze"],"Altri stati e browser"),
+      row("2.4.1","Salto blocchi",{"skip":s35["skip_rendering_indicativo"]},"Verifica assistiva e destinazione"),
+      row("2.4.3","Ordine del focus",{"shift_tab":s34["shift_tab_ritorno"],"faq":s38["faq_interazioni_indicative_complete"]},"Coerenza logica e visiva"),
+      row("2.4.4","Scopo collegamenti",{"sr":s38["sr_elementi_verificati"]},"Contesto e altri collegamenti"),
+      row("2.4.7 / 2.4.11","Focus visibile e non occultato",{"focus_css":s34["focus_visible_css"],"totalmente_coperti":s34["stop_senza_punti_scoperti"]},"Controllo visivo di tutti gli stati"),
+      row("2.5.3","Etichetta nel nome",{"sr":s38["sr_elementi_verificati"]},"Altri componenti e comandi vocali"),
+      row("3.3.1 / 3.3.2","Errori, etichette e istruzioni",s36["moduli"],"Revisione manuale e invio reale non esercitato"),
+      row("4.1.2","Nome ruolo valore",{"sr":s38["sr_elementi_verificati"],"faq":s38["faq_interazioni_indicative_complete"]},"Test assistivi reali"),
+      row("4.1.3","Messaggi di stato",s36["moduli"],"Annuncio con lettore di schermo")],
+      "nota":"Altri criteri e requisiti di conformita non rappresentati qui restano da valutare; nessun esito manuale viene automatizzato."}
+
+def selftest_semantics38(browser):
+    context=browser.new_context(viewport={"width":390,"height":844},reduced_motion="reduce")
+    try:
+        import re
+        page=context.new_page()
+        page.set_content("""<style>.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;
+          clip:rect(0,0,0,0);white-space:nowrap}</style>
+          <article><h3>Servizio test</h3><a href="#main">Apri <span aria-hidden="true">→</span>
+          <span class="sr-only">: Servizio test</span></a></article>
+          <main id="main"><details><summary>Domanda test</summary><p>Risposta test</p></details></main>""")
+        a=page.get_by_role("link",name=re.compile(r"^Apri\s*:\s*Servizio test$"))
+        assert a.count()==1
+        props=page.locator(".sr-only").evaluate(SR_ONLY_JS38)
+        assert props["intenzionalmente_ritagliato"] and props["non_escluso_da_aria_e_dom"]
+        d=page.locator("details");s=d.locator("summary")
+        assert "Risposta test" not in d.aria_snapshot(timeout=3000)
+        page.keyboard.press("Tab");page.keyboard.press("Tab")
+        assert s.evaluate("(e)=>e===document.activeElement")
+        page.keyboard.press("Enter")
+        assert d.evaluate("(e)=>e.open") and "Risposta test" in d.aria_snapshot(timeout=3000)
+        page.keyboard.press("Space")
+        assert not d.evaluate("(e)=>e.open")
+        print("SELF-TEST FASE 3.8: nome accessibile sr-only e FAQ con tastiera")
+    finally:context.close()
+
 def main():
     OUT.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -1877,6 +2135,7 @@ def main():
             selftest_keyboard(browser)
             selftest_complementary36(browser)
             selftest_layout37(browser)
+            selftest_semantics38(browser)
             layout_evidence_budget=Counter()
             evidence_budget=[12,4]
             names=sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html")
@@ -1924,6 +2183,8 @@ def main():
                 record["contrasto_complementare_fase36"]=independent_contrast_audit(page,origin,name,width)
                 record["interazioni_fase36"]=interaction_audit36(page,origin,name,width)
                 record["layout_fase37"]=layout_audit37(ctx,origin,name,width,layout_evidence_budget)
+                record["sr_only_fase38"]=sr_only_audit38(ctx,origin,name,width)
+                record["faq_fase38"]=faq_audit38(ctx,origin,name,width)
                 ctx.close()
             ctx=browser.new_context()
             for p in OLD:
@@ -1964,7 +2225,10 @@ def main():
     print("FASE 3.6",report["riepilogo_fase36"])
     report["riepilogo_fase37"]=phase37_summary(report)
     print("FASE 3.7",report["riepilogo_fase37"])
+    report["riepilogo_fase38"]=phase38_summary(report)
+    print("FASE 3.8",{k:v for k,v in report["riepilogo_fase38"].items() if k not in ("candidati_layout","testi_non_rilevati")})
     report["errors"]=errors
+    report["matrice_evidenze_wcag22"]=evidence_matrix38(report)
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
     report["riepilogo_sfondo_fase31"]=rendered_summary(report)
