@@ -228,7 +228,7 @@ DECODE_IMAGES_JS = r"""async ({pngs,fg,threshold}) => {
   return (COMPARE_PIXELS_FN)({images,fg,threshold});
 }""".replace("COMPARE_PIXELS_FN",COMPARE_PIXELS_JS)
 
-def rendered_sample(page, target, segment_mode=False, threshold_override=None):
+def rendered_sample(page, target, segment_mode=False, threshold_override=None, fixed_capture=None):
     """Restituisce dati e PNG originali/fondo; mai un esito di conformità."""
     result={"target":target,"stato_manuale":"DA VERIFICARE"}
     if len(target)!=1 or not isinstance(target[0],str):
@@ -236,7 +236,8 @@ def rendered_sample(page, target, segment_mode=False, threshold_override=None):
     loc=page.locator(target[0])
     if loc.count()!=1:
         return {**result,"motivo":"target assente o ambiguo"}, None
-    loc.scroll_into_view_if_needed(timeout=5000)
+    if fixed_capture is None:
+        loc.scroll_into_view_if_needed(timeout=5000)
     config=loc.evaluate(RENDER_CHECK_JS_SEGMENT if segment_mode else RENDER_CHECK_JS)
     if "motivo" in config:
         return {**result,**config}, None
@@ -246,6 +247,8 @@ def rendered_sample(page, target, segment_mode=False, threshold_override=None):
         threshold=threshold_override
     original_style=loc.get_attribute("style")
     def capture():
+        if fixed_capture is not None:
+            return fixed_capture()
         return loc.screenshot(timeout=5000, animations="disabled", scale="css", caret="hide")
     normal=capture()
     try:
@@ -805,16 +808,23 @@ SEGMENT_OWNERS_JS = r"""e => {
   return [...members.values()];
 }"""
 
-def segment_probe(page,selector,owner):
+def segment_probe(page,selector,owner,fixed_capture=None):
     # Le modifiche sono temporanee; non toccare layout, color o file del sito.
     loc=page.locator(selector)
     info={"selettore":selector,**owner,"stato_manuale":"DA VERIFICARE"}
     if loc.count()!=1:
         return {**info,"motivo":"target segmento ambiguo"},None
-    loc.scroll_into_view_if_needed(timeout=5000)
+    if fixed_capture is None:
+        loc.scroll_into_view_if_needed(timeout=5000)
     page.evaluate("document.fonts.ready")
     page.wait_for_timeout(120)
-    original=loc.screenshot(timeout=5000,animations="disabled",scale="css",caret="hide")
+    def capture():
+        return fixed_capture() if fixed_capture is not None else loc.screenshot(timeout=5000,animations="disabled",scale="css",caret="hide")
+    original=capture()
+    if fixed_capture is not None:
+        info["stabilita_prima"]=pixel_diff(page,original,capture())
+        if not info["stabilita_prima"].get("identico"):
+            return {**info,"motivo":"viewport instabile prima della misura"},(original,None)
     saved=loc.evaluate("""e=>[e,...e.querySelectorAll('*')].map(n=>({
       style:n.getAttribute('style'),fill:getComputedStyle(n).webkitTextFillColor,
       shadow:getComputedStyle(n).textShadow}))""")
@@ -832,7 +842,7 @@ def segment_probe(page,selector,owner):
           e.style.setProperty('text-shadow','none','important');
         }""",saved)
         result,pngs=rendered_sample(page,[selector],segment_mode=True,
-                                     threshold_override=3 if owner["aria_hidden"] else None)
+                                     threshold_override=3 if owner["aria_hidden"] else None, fixed_capture=fixed_capture)
     finally:
         loc.evaluate("""(e,rows)=>{
           const nodes=[e,...e.querySelectorAll('*')];
@@ -840,12 +850,16 @@ def segment_probe(page,selector,owner):
           nodes.forEach((n,i)=>{const a=rows[i].style;
           if(a===null)n.removeAttribute('style');else n.setAttribute('style',a);});
         }""",saved)
-    restored=loc.screenshot(timeout=5000,animations="disabled",scale="css",caret="hide")
+    restored=capture()
     info["originale_ripristinato_identico"]=original==restored
     if not info["originale_ripristinato_identico"]:
         info["differenza_ripristino"]=pixel_diff(page,original,restored)
         info["originale_ripristinato_identico"]=bool(info["differenza_ripristino"].get("identico"))
     if not info["originale_ripristinato_identico"]:
+        if fixed_capture is not None:
+            # Evidenze diagnostiche, MAI promosse a misura valida.
+            info["misura_non_validata"]=result
+            info["ripristino_png_base64"]=base64.b64encode(restored).decode("ascii")
         return {**info,"motivo":"rendering originale non identico dopo ripristino"},(original,None)
     info.update({"tipo_misura":"base senza ombra (non equivale a contrasto originale)" if shadow else "segmento isolato",
                  "soglia_simbolo_indicativa":3 if owner["aria_hidden"] else None,
@@ -1040,18 +1054,23 @@ def keyboard_focus_audit(page,origin,name,width):
         baseline={v["key"]:v for v in page.evaluate(FOCUS_BASELINE_JS)}
         result["candidati_dom"]=len(baseline)
         evidence_page=name in ("index.html","chi-siamo.html","parliamone.html","network-professionale.html")
-        before=page.screenshot(animations="disabled",scale="css",caret="hide") if evidence_page else None
+        before=page.screenshot(animations="disabled",scale="css",caret="hide")
         page.keyboard.press("Tab")
         first=active()
         skip=page.locator(".skip")
         skip_focused=skip.count()==1 and skip.evaluate("(e)=>e===document.activeElement")
         result["skip"]={"primo_tab":skip_focused,"focus":first}
-        if first and evidence_page:
+        if first:
             after=page.screenshot(animations="disabled",scale="css",caret="hide")
-            paths=[prefix+"-prima-tab.png",prefix+"-skip-focus.png"]
-            for filename,png in zip(paths,(before,after)):(OUT/filename).write_bytes(png)
-            result["skip"]["evidenze_png"]=paths
-            result["skip"]["differenza_pixel_locale"]=pixel_diff(page,before,after,first["rect"])
+            diff=pixel_diff(page,before,after,first["rect"])
+            result["skip"]["differenza_pixel_locale"]=diff
+            result["skip"]["rendering_indicativo"]=bool(
+                skip_focused and first["focus_visible"] and first["punti_campionati"]==9
+                and first["punti_scoperti"]==9 and diff.get("pixel_differenza_gt12",0)>0)
+            if evidence_page or not result["skip"]["rendering_indicativo"]:
+                paths=[prefix+"-prima-tab.png",prefix+"-skip-focus.png"]
+                for filename,png in zip(paths,(before,after)):(OUT/filename).write_bytes(png)
+                result["skip"]["evidenze_png"]=paths
         if skip_focused:
             href=skip.get_attribute("href")
             page.keyboard.press("Enter")
@@ -1124,6 +1143,35 @@ def keyboard_focus_audit(page,origin,name,width):
         result["motivo"]="audit tastiera incompleto: "+type(exc).__name__
     return result
 
+def fixed_viewport_capture(page,loc):
+    """Screenshot viewport fisso, ritaglio PNG senza riposizionare il locator."""
+    loc.evaluate("(e)=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})")
+    page.evaluate("document.fonts.ready")
+    page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+    geometry_js="""e=>{const r=e.getBoundingClientRect();return {
+        x:r.x,y:r.y,w:r.width,h:r.height,sx:scrollX,sy:scrollY,vw:innerWidth,vh:innerHeight}}"""
+    geom=loc.evaluate(geometry_js)
+    import math
+    x,y=math.floor(geom["x"]),math.floor(geom["y"])
+    w,h=math.ceil(geom["x"]+geom["w"])-x,math.ceil(geom["y"]+geom["h"])-y
+    if x<0 or y<0 or x+w>geom["vw"] or y+h>geom["vh"] or w<1 or h<1:
+        raise RuntimeError("segmento non interamente nel viewport")
+    def capture():
+        page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        if loc.evaluate(geometry_js)!=geom:
+            raise RuntimeError("geometria viewport variata")
+        shot=page.screenshot(animations="disabled",scale="css",caret="hide",timeout=5000)
+        if loc.evaluate(geometry_js)!=geom:
+            raise RuntimeError("geometria viewport variata dopo screenshot")
+        crop=page.evaluate("""async ({png,x,y,w,h})=>{
+            const b=await createImageBitmap(new Blob([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],{type:'image/png'}));
+            const c=document.createElement('canvas');c.width=w;c.height=h;
+            c.getContext('2d').drawImage(b,x,y,w,h,0,0,w,h);b.close();
+            return c.toDataURL('image/png').split(',')[1];
+        }""",{"png":base64.b64encode(shot).decode("ascii"),"x":x,"y":y,"w":w,"h":h})
+        return base64.b64decode(crop)
+    return capture,geom
+
 def review_phase34(page,origin,name,width):
     if name!="chi-siamo.html" or width!=390:return []
     results=[]
@@ -1144,7 +1192,15 @@ def review_phase34(page,origin,name,width):
                 loc.scroll_into_view_if_needed(timeout=5000)
                 page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                 page.wait_for_timeout(150*attempt)
-                data,pngs=segment_probe(page,selector,owner)
+                page.mouse.move(0,0)
+                capture,geometry=fixed_viewport_capture(page,page.locator(selector))
+                data,pngs=segment_probe(page,selector,owner,fixed_capture=capture)
+                data["geometria_fissa"]=geometry
+                restored=data.pop("ripristino_png_base64",None)
+                if restored:
+                    file=f"fase35-chi-siamo-390-{len(results)+1}-{attempt}-ripristino.png"
+                    (OUT/file).write_bytes(base64.b64decode(restored))
+                    data["evidenza_ripristino"]=file
                 row["tentativi"].append(data)
                 if pngs:
                     names=[f"fase34-chi-siamo-390-{len(results)+1}-{attempt}-originale.png",
@@ -1182,6 +1238,27 @@ def phase34_summary(report):
       "nota":"Indicatori CSS, differenze pixel e punti di hit-test sono evidenze indicative non esaustive. "
              "Verificare manualmente occultamento, ordine, focus visibile, trappole, tutti gli stati e funzionalita."}
 
+def phase35_summary(report):
+    keys=[p["audit_tastiera_fase34"] for p in report["pages"] if "audit_tastiera_fase34" in p]
+    skips=[p.get("skip",{}) for p in keys]
+    rows=[r for p in report["pages"] for r in p.get("residui_fase34",[])]
+    return {"riferimento_collaudo17":{"run":49789539430,
+       "commit":"47116cfa97886ae24fc1978ebbee81ee87e5edb3",
+       "sha256_zip":"22c70ae3cc899e7d73329bc4250fbaf155d4324e207bcadcc5cd982e62917da8",
+       "pagine_viewport":46,"violazioni_axe":0,"errori":0,"stop_tab":1043,
+       "skip_totalmente_coperti":46,"coppie_png_identiche":8,
+       "segmenti_residui":5,"segmenti_misurabili":0,"rapporti_footnote":[5.165356491614754,5.210437279238989]},
+       "skip_confronti_pixel":sum("differenza_pixel_locale" in p for p in skips),
+       "skip_rendering_indicativo":sum(p.get("rendering_indicativo",False) for p in skips),
+       "skip_da_riesaminare":[{"pagina":p["page"],"viewport":p["viewport"]}
+          for p in report["pages"] if not p.get("audit_tastiera_fase34",{}).get("skip",{}).get("rendering_indicativo")],
+       "segmenti_registrati":len(rows),
+       "segmenti_misurabili":sum(any("minimo" in t.get("risultato",{}) for t in r["tentativi"]) for r in rows),
+       "segmenti_con_ripristino_identico":sum(any(t.get("originale_ripristinato_identico") for t in r["tentativi"]) for r in rows),
+       "nota":"Misure indicative: conservata equivalenza pixel esatta; nessuna soglia allentata. "
+              "La freccia aria-hidden e duplicata nel registro va riesaminata per funzione/ridondanza. "
+              "Il confronto focus e hit-test non attestano conformita WCAG."}
+
 def selftest_keyboard(browser):
     context=browser.new_context(viewport={"width":390,"height":844},reduced_motion="reduce")
     try:
@@ -1205,6 +1282,26 @@ def selftest_keyboard(browser):
         page.keyboard.press("Enter")
         assert page.evaluate("location.hash")=="#main"
         print("SELF-TEST FASE 3.4: Tab, Shift+Tab, focus e skip link verificati")
+        page=context.new_page()
+        page.set_content("""<style>body{margin:0}.skip{position:absolute;top:-100px;left:20px;z-index:99;
+          background:white;color:#10263c;padding:10px}.skip:focus{top:10px}
+          header{position:sticky;top:0;z-index:100;background:white;height:90px}
+          .skip.ok:focus{position:fixed;z-index:101;outline:3px solid #10263c}</style>
+          <a class="skip" href="#main">Vai al contenuto</a><header>Intestazione</header>
+          <main id="main"><p>Test viewport</p></main>""")
+        page.keyboard.press("Tab")
+        hidden=page.evaluate(FOCUS_ACTIVE_JS)
+        assert hidden["punti_scoperti"]==0
+        before=page.screenshot(scale="css")
+        page.locator(".skip").evaluate("(e)=>e.classList.add('ok')")
+        exposed=page.evaluate(FOCUS_ACTIVE_JS)
+        assert exposed["punti_scoperti"]==9
+        after=page.screenshot(scale="css")
+        assert pixel_diff(page,before,after,exposed["rect"])["pixel_differenza_gt12"]>0
+        page.locator(".skip").evaluate("(e)=>e.blur()")
+        fixed,_=fixed_viewport_capture(page,page.locator("main p"))
+        assert pixel_diff(page,fixed(),fixed())["identico"]
+        print("SELF-TEST FASE 3.5: occultamento, hit-test e cattura viewport fissa")
     finally:
         context.close()
 
@@ -1298,6 +1395,8 @@ def main():
     if report["riepilogo_fase34"]["pagine_viewport_tastiera"]!=len(report["pages"]):
         errors.append("Inventario audit tastiera incompleto")
     print("FASE 3.4",{k:v for k,v in report["riepilogo_fase34"].items() if k!="riferimento_collaudo16"})
+    report["riepilogo_fase35"]=phase35_summary(report)
+    print("FASE 3.5",{k:v for k,v in report["riepilogo_fase35"].items() if k!="riferimento_collaudo17"})
     report["errors"]=errors
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
