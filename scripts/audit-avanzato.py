@@ -1143,7 +1143,7 @@ def keyboard_focus_audit(page,origin,name,width):
         result["motivo"]="audit tastiera incompleto: "+type(exc).__name__
     return result
 
-def fixed_viewport_capture(page,loc):
+def fixed_viewport_capture(page,loc,padding=0):
     """Screenshot viewport fisso, ritaglio PNG senza riposizionare il locator."""
     loc.evaluate("(e)=>e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})")
     page.evaluate("document.fonts.ready")
@@ -1152,8 +1152,8 @@ def fixed_viewport_capture(page,loc):
         x:r.x,y:r.y,w:r.width,h:r.height,sx:scrollX,sy:scrollY,vw:innerWidth,vh:innerHeight}}"""
     geom=loc.evaluate(geometry_js)
     import math
-    x,y=math.floor(geom["x"]),math.floor(geom["y"])
-    w,h=math.ceil(geom["x"]+geom["w"])-x,math.ceil(geom["y"]+geom["h"])-y
+    x,y=math.floor(geom["x"])-padding,math.floor(geom["y"])-padding
+    w,h=math.ceil(geom["x"]+geom["w"])-x+padding,math.ceil(geom["y"]+geom["h"])-y+padding
     if x<0 or y<0 or x+w>geom["vw"] or y+h>geom["vh"] or w<1 or h<1:
         raise RuntimeError("segmento non interamente nel viewport")
     def capture():
@@ -1170,7 +1170,7 @@ def fixed_viewport_capture(page,loc):
             return c.toDataURL('image/png').split(',')[1];
         }""",{"png":base64.b64encode(shot).decode("ascii"),"x":x,"y":y,"w":w,"h":h})
         return base64.b64decode(crop)
-    return capture,geom
+    return capture,({**geom,"crop_x":x,"crop_y":y,"crop_w":w,"crop_h":h} if padding else geom)
 
 def review_phase34(page,origin,name,width):
     if name!="chi-siamo.html" or width!=390:return []
@@ -1348,8 +1348,9 @@ BACKGROUND_RECT_RATIO_JS=r"""async({png,fg,rects,geometry,threshold})=>{
     .reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
   const f=lum(fg),seen=new Set();let worst=null,below=0,maximum=0;
   for(const r of rects){
-    const x0=Math.floor(r.x)-Math.floor(geometry.x),y0=Math.floor(r.y)-Math.floor(geometry.y);
-    const x1=Math.ceil(r.x+r.w)-Math.floor(geometry.x),y1=Math.ceil(r.y+r.h)-Math.floor(geometry.y);
+    const originX=geometry.crop_x??Math.floor(geometry.x),originY=geometry.crop_y??Math.floor(geometry.y);
+    const x0=Math.floor(r.x)-originX,y0=Math.floor(r.y)-originY;
+    const x1=Math.ceil(r.x+r.w)-originX,y1=Math.ceil(r.y+r.h)-originY;
     if(x0<0||y0<0||x1>width||y1>height)return {motivo:'rettangolo non interamente acquisito'};
     for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
       const i=y*width+x;if(seen.has(i))continue;seen.add(i);
@@ -1379,7 +1380,8 @@ def independent_contrast_audit(page,origin,name,width):
                 page.mouse.move(0,0)
                 loc=page.locator(selector)
                 if loc.count()!=1:raise RuntimeError("target assente/ambiguo")
-                shot,geom=fixed_viewport_capture(page,loc)
+                # Solo h3: il testo sporge di 1px dal box. Allargare il ritaglio, non il testo.
+                shot,geom=fixed_viewport_capture(page,loc,padding=2 if selector==".quote-panel > h3" else 0)
                 meta=loc.evaluate(INDEPENDENT_TEXT_JS)
                 if meta["flags"]:raise RuntimeError("; ".join(meta["flags"]))
                 # Escludere tutti i glifi del target, non gli sfondi o il layout.
@@ -1600,6 +1602,266 @@ def selftest_complementary36(browser):
         print("SELF-TEST FASE 3.6: rettangoli sfondo 21:1 e 1:1")
     finally:context.close()
 
+# Fase 3.7: WCAG 2.2 1.4.4, 1.4.10, 1.4.12.
+# https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html
+# https://www.w3.org/WAI/WCAG22/Understanding/reflow.html
+# https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html
+# Diagnostica locale, non una certificazione: gli overflow sono candidati da esaminare.
+LAYOUT_INSPECT_JS=r"""()=>{
+  const texts=[],controls=[],issues=[],counts={};const limit=50, slack=2;
+  const key=e=>{const p=[];for(let n=e;n&&n!==document.body;n=n.parentElement)
+    p.unshift([...n.parentElement.children].indexOf(n)+1);return p.join('.')};
+  const main=e=>!!e.closest('main,[role=main],#contenuto');
+  const box=r=>({x:r.x,y:r.y,w:r.width,h:r.height});
+  const visible=e=>{
+    if(!e.getClientRects().length||e.closest('script,style,noscript,template')||e.closest('.skip'))return false;
+    for(let n=e;n;n=n.parentElement){const s=getComputedStyle(n);
+      if(s.display==='none'||s.visibility!=='visible'||s.opacity==='0'||s.contentVisibility==='hidden')return false;}
+    return true;
+  };
+  const emit=(type,e,r,ancestor=null)=>{
+    counts[type]=(counts[type]||0)+1;
+    if(issues.length<limit)issues.push({tipo:type,key:key(e),tag:e.tagName,id:e.id,
+      classe:String(e.className),testo:(e.innerText||e.getAttribute('aria-label')||'').trim().slice(0,100),
+      rect:box(r),antenato:ancestor?{key:key(ancestor),tag:ancestor.tagName,classe:String(ancestor.className)}:null});
+  };
+  const geometry=(kind,e,r)=>{
+    if(!r.width||!r.height)return;
+    if(r.left< -slack||r.right>document.documentElement.clientWidth+slack)
+      emit(kind+'_fuori_larghezza',e,r);
+    // Solo overflow hidden/clip: auto/scroll necessita esame separato, non equivale a perdita.
+    for(let n=e;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement){
+      if(!n.clientWidth||!n.clientHeight)continue;
+      const s=getComputedStyle(n),b=n.getBoundingClientRect();
+      if(s.display==='inline')continue;
+      const l=b.left+n.clientLeft,t=b.top+n.clientTop;
+      const hx=/^(hidden|clip)$/.test(s.overflowX),hy=/^(hidden|clip)$/.test(s.overflowY);
+      if((hx&&(r.left<l-slack||r.right>l+n.clientWidth+slack))||
+         (hy&&(r.top<t-slack||r.bottom>t+n.clientHeight+slack))){
+        emit(kind+'_ritaglio_potenziale',e,r,n);break;
+      }
+    }
+  };
+  const elems=[...document.querySelectorAll('body *')].filter(e=>e instanceof HTMLElement);
+  for(const e of elems){
+    if(!visible(e))continue;
+    const s=getComputedStyle(e),fs=parseFloat(s.fontSize);
+    const own=[...e.childNodes].filter(n=>n.nodeType===3&&n.textContent.trim());
+    if(own.length){
+      const rs=[];for(const n of own){const r=document.createRange();r.selectNodeContents(n);
+        for(const b of r.getClientRects())if(b.width&&b.height){rs.push(b);geometry('testo',e,b);}}
+      if(rs.length){
+        texts.push({key:key(e),tag:e.tagName,main:main(e),testo:own.map(n=>n.textContent.trim()).join(' '),
+          font_px:fs,line_px:parseFloat(s.lineHeight)||null,letter_px:parseFloat(s.letterSpacing)||0,
+          word_px:parseFloat(s.wordSpacing)||0,par_margin_px:e.tagName==='P'?parseFloat(s.marginBottom):null});
+      }
+    }
+    if(e.matches('a[href],button,input,textarea,select,summary,[role=button],[role=link],[tabindex]')){
+      const r=e.getBoundingClientRect();if(!r.width||!r.height)continue;
+      controls.push({key:key(e),tag:e.tagName,main:main(e),name:e.getAttribute('aria-label')||e.innerText?.trim()||e.getAttribute('name')||'',font_px:fs});
+      geometry('controllo',e,r);
+    }
+    if(e.clientWidth>0&&e.scrollWidth>e.clientWidth+slack&&/^(auto|scroll)$/.test(s.overflowX))
+      emit('contenitore_scroll_orizzontale',e,e.getBoundingClientRect());
+  }
+  return {viewport:{w:innerWidth,h:innerHeight,client_w:document.documentElement.clientWidth},
+    documento:{scroll_w:document.documentElement.scrollWidth,body_scroll_w:document.body.scrollWidth,
+      scroll_h:document.documentElement.scrollHeight},
+    overflow_documento_px:Math.max(0,document.documentElement.scrollWidth-document.documentElement.clientWidth),
+    testi:texts,controlli:controls,conteggi:counts,candidati:issues,
+    candidati_totali:Object.values(counts).reduce((a,b)=>a+b,0),limite_dettagli:limit};
+}"""
+LAYOUT_OVERRIDE_JS=r"""mode=>{
+  // Salvare i valori PRIMA delle modifiche per non raddoppiare l'ereditarieta.
+  const nodes=[...document.querySelectorAll('html,body,body *')].filter(e=>e instanceof HTMLElement);
+  if(mode==='testo200'){
+    const fonts=nodes.map(e=>parseFloat(getComputedStyle(e).fontSize));
+    nodes.forEach((e,i)=>{if(Number.isFinite(fonts[i]))e.style.setProperty('font-size',(fonts[i]*2)+'px','important')});
+    return {elementi:nodes.length,proprieta:['font-size'],fattore:2};
+  }
+  if(mode==='spaziatura'){
+    nodes.forEach(e=>{
+      e.style.setProperty('line-height','1.5','important');
+      e.style.setProperty('letter-spacing','.12em','important');
+      e.style.setProperty('word-spacing','.16em','important');
+      if(e.tagName==='P')e.style.setProperty('margin-bottom','2em','important');
+    });
+    return {elementi:nodes.length,proprieta:['line-height','letter-spacing','word-spacing','margin-bottom (p)'],
+      line_height:1.5,letter_spacing_em:.12,word_spacing_em:.16,paragraph_spacing_em:2};
+  }
+  return {proprieta:[]};
+}"""
+
+def layout_compare37(base,current,mode):
+    # Le intestazioni e i menu responsive cambiano intenzionalmente: comparare il main.
+    # Per gli override nello stesso viewport confrontare anche il resto dei testi/controlli.
+    same_view=mode in ("testo200","spaziatura")
+    def index(rows):return {x["key"]:x for x in rows if same_view or x["main"]}
+    bt,ct=index(base["testi"]),index(current["testi"])
+    bc,cc=index(base["controlli"]),index(current["controlli"])
+    missing_t=[bt[k] for k in bt.keys()-ct.keys()]
+    missing_c=[bc[k] for k in bc.keys()-cc.keys()]
+    out={"testi_baseline":len(bt),"testi_presenti":len(ct),"controlli_baseline":len(bc),"controlli_presenti":len(cc),
+         "testi_non_rilevati":len(missing_t),"controlli_non_rilevati":len(missing_c),
+         "dettaglio_testi_non_rilevati":missing_t[:30],"dettaglio_controlli_non_rilevati":missing_c[:30],
+         "testi_variati":[{"key":k,"prima":bt[k]["testo"][:100],"dopo":ct[k]["testo"][:100]}
+            for k in sorted(bt.keys()&ct.keys()) if bt[k]["testo"]!=ct[k]["testo"]][:30]}
+    if mode=="testo200":
+        ratios=[(k,ct[k]["font_px"]/bt[k]["font_px"]) for k in bt.keys()&ct.keys() if bt[k]["font_px"]>0]
+        cr=[(k,cc[k]["font_px"]/bc[k]["font_px"]) for k in bc.keys()&cc.keys() if bc[k]["font_px"]>0]
+        out["testi_rapporto_font"]={"misurati":len(ratios),"minimo":min((v for _,v in ratios),default=None),
+            "sotto_1_99":sum(v<1.99 for _,v in ratios),"dettagli":[{"key":k,"rapporto":v} for k,v in ratios if v<1.99][:30]}
+        out["controlli_rapporto_font"]={"misurati":len(cr),"minimo":min((v for _,v in cr),default=None),
+            "sotto_1_99":sum(v<1.99 for _,v in cr)}
+    if mode=="spaziatura":
+        violations=[]
+        for t in ct.values():
+            fs=t["font_px"]
+            if fs<=0:continue
+            checks={"interlinea":(t["line_px"] or 0)/fs,"lettere":t["letter_px"]/fs,"parole":t["word_px"]/fs}
+            if t["tag"]=="P":checks["paragrafo"]=(t["par_margin_px"] or 0)/fs
+            minima={"interlinea":1.5,"lettere":.12,"parole":.16,"paragrafo":2}
+            for k,v in checks.items():
+                if v+0.005<minima[k]:violations.append({"key":t["key"],"proprieta":k,"rapporto":v})
+        out["override_non_raggiunti"]=len(violations)
+        out["dettagli_override"]=violations[:30]
+    return out
+
+def layout_audit37(ctx,origin,name,width,evidence_budget):
+    # 3 scenari per ognuna delle 46 combinazioni di base.
+    # La larghezza 720x422 simula esclusivamente lo spazio CSS di 1440x844 a zoom 200%.
+    # Il raddoppio dei font e' una prova di stress separata, non uno zoom nativo.
+    modes=[("testo200",width,844,"1.4.4"),("spaziatura",width,844,"1.4.12")]
+    modes.append(("reflow320",320,844,"1.4.10") if width==390 else ("zoom200_viewport",720,422,"1.4.4"))
+    rows=[]
+    page=ctx.new_page()
+    try:
+        def fresh(w,h):
+            page.set_viewport_size({"width":w,"height":h})
+            page.goto(origin+"/"+name,wait_until="load")
+            page.evaluate("document.fonts.ready")
+            page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        fresh(width,844)
+        baseline=page.evaluate(LAYOUT_INSPECT_JS)
+        for mode,w,h,criterion in modes:
+            row={"scenario":mode,"criterio":criterion,"viewport_base":width,"viewport_test":w,"altezza_test":h,
+                 "stato_manuale":"DA VERIFICARE","overflow_base_px":baseline["overflow_documento_px"],
+                 "conteggi_base":baseline["conteggi"]}
+            rows.append(row)
+            try:
+                fresh(w,h)
+                row["override"]=page.evaluate(LAYOUT_OVERRIDE_JS,mode)
+                page.evaluate("document.fonts.ready")
+                page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                now=page.evaluate(LAYOUT_INSPECT_JS)
+                row["confronto"]=layout_compare37(baseline,now,mode)
+                row["diagnostica"]={k:v for k,v in now.items() if k not in ("testi","controlli")}
+                row["delta_candidati"]={k:v-baseline["conteggi"].get(k,0) for k,v in now["conteggi"].items()}
+                # Screenshot di stato normale campionati: massimo 3 casi per scenario/base,
+                # tra cui home e contatti. Non eseguire azioni che inviano dati.
+                budget_key=(mode,width)
+                if name in ("index.html","parliamone.html") or (now["candidati_totali"] and evidence_budget[budget_key]<1):
+                    if name not in ("index.html","parliamone.html"):evidence_budget[budget_key]+=1
+                    file=f"fase37-{Path(name).stem}-{width}-{mode}-layout.png"
+                    page.screenshot(path=str(OUT/file),animations="disabled",scale="css",caret="hide")
+                    row["evidenza_layout"]=file
+                page.keyboard.press("Tab")
+                focus=page.evaluate(FOCUS_ACTIVE_JS)
+                row["skip_focus"]=focus
+                row["skip_primo_tab_visibile_indicativo"]=bool(focus and focus["focus_visible"] and
+                    page.locator(".skip").count()==1 and page.locator(".skip").evaluate("(e)=>e===document.activeElement")
+                    and focus["punti_scoperti"]>0)
+                if name in ("index.html","parliamone.html"):
+                    file=f"fase37-{Path(name).stem}-{width}-{mode}-skip.png"
+                    page.screenshot(path=str(OUT/file),animations="disabled",scale="css",caret="hide")
+                    row["evidenza_skip"]=file
+                    if page.locator(".nav-toggle").is_visible():
+                        # Attivare realmente il menu con tastiera, verificare visibilita e uscita.
+                        for _ in range(25):
+                            page.keyboard.press("Tab")
+                            if page.locator(".nav-toggle").evaluate("(e)=>e===document.activeElement"):
+                                page.keyboard.press("Enter")
+                                row["menu_aperto"]=page.locator("#main-nav").is_visible()
+                                page.keyboard.press("Escape")
+                                row["menu_chiuso_focus"]=not page.locator("#main-nav").is_visible() and page.locator(".nav-toggle").evaluate("(e)=>e===document.activeElement")
+                                break
+                    if name=="parliamone.html":
+                        # Verificare che il controllo di consenso sia raggiungibile, NON attivare il submit.
+                        for _ in range(80):
+                            page.keyboard.press("Tab")
+                            if page.locator("#privacy-check").evaluate("(e)=>e===document.activeElement"):
+                                row["consenso_raggiunto_tab"]=True
+                                row["consenso_focus"]=page.evaluate(FOCUS_ACTIVE_JS)
+                                break
+                        else:row["consenso_raggiunto_tab"]=False
+            except Exception as exc:
+                row["motivo"]="scenario incompleto: "+type(exc).__name__+": "+str(exc).splitlines()[0][:180]
+    except Exception as exc:
+        # Distinguere esplicitamente i mancanti da una prova superata.
+        for mode,w,h,criterion in modes:
+            if not any(r["scenario"]==mode for r in rows):
+                rows.append({"scenario":mode,"criterio":criterion,"viewport_base":width,"viewport_test":w,
+                    "stato_manuale":"DA VERIFICARE","motivo":"baseline non disponibile: "+type(exc).__name__})
+    finally:page.close()
+    return rows
+
+def phase37_summary(report):
+    cases=[(p["page"],r) for p in report["pages"] for r in p.get("layout_fase37",[])]
+    contrast=[r for p in report["pages"] for r in p.get("contrasto_complementare_fase36",[])]
+    h3=next((r for r in contrast if r["selettore"]==".quote-panel > h3"),{})
+    groups={}
+    for mode in ("testo200","spaziatura","reflow320","zoom200_viewport"):
+        rows=[(name,r) for name,r in cases if r["scenario"]==mode];ok=[(n,r) for n,r in rows if "motivo" not in r and "diagnostica" in r]
+        groups[mode]={"registrati":len(rows),"completati":len(ok),"incompleti":len(rows)-len(ok),
+          "overflow_documento":sum(r["diagnostica"]["overflow_documento_px"]>2 for _,r in ok),
+          "con_candidati":sum(r["diagnostica"]["candidati_totali"]>0 for _,r in ok),
+          "testi_non_rilevati":sum(r["confronto"]["testi_non_rilevati"] for _,r in ok),
+          "controlli_non_rilevati":sum(r["confronto"]["controlli_non_rilevati"] for _,r in ok),
+          "skip_rilevato":sum(r.get("skip_primo_tab_visibile_indicativo",False) for _,r in ok),
+          "font_sotto_1_99":sum(r["confronto"].get("testi_rapporto_font",{}).get("sotto_1_99",0) for _,r in ok),
+          "spaziatura_non_raggiunta":sum(r["confronto"].get("override_non_raggiunti",0) for _,r in ok),
+          "pagine_con_overflow":[{"pagina":n,"base":r["viewport_base"],"px":r["diagnostica"]["overflow_documento_px"]} for n,r in ok if r["diagnostica"]["overflow_documento_px"]>2]}
+    return {"riferimento_collaudo19":{"run":49793053732,"commit":"171d3872825112182ed39743e86113c753e8caf2",
+      "sha256_zip":"6acaa2006715501cb6e8c0311f889ef3a39e95899a88e86dfcbf6ad5b2c2b3c5",
+      "pagine_viewport":46,"violazioni_axe":0,"errori":0,"skip":46,"stop_tab":1043,
+      "menu_booleani":88,"link_submenu_in_ordine":32,"misure_base":4,
+      "h3_motivo":"rettangolo esteso di 1 pixel sopra crop","rapporti_base":[7.805608498361022,9.460496356188846,9.357529396638341,9.357529396638341]},
+      "riquadro_h3":h3.get("misura_complementare",{}),
+      "misure_base_complementari":sum("minimo_base" in r.get("misura_complementare",{}) for r in contrast),
+      "scenari_registrati":len(cases),"scenari_attesi":len(report["pages"])*3,"riepilogo_scenari":groups,
+      "nota":"Candidati geometrici e inventari non equivalgono a perdita confermata. Zoom CSS equivalente e font-size "
+          "200% sono simulazioni distinte, da verificare anche con zoom nativo e altri browser; spaziatura applicata solo per test."}
+
+def selftest_layout37(browser):
+    context=browser.new_context(viewport={"width":320,"height":844},reduced_motion="reduce")
+    try:
+        page=context.new_page()
+        page.set_content("""<style>body{margin:0;font:16px Arial}
+          .clip{width:80px;height:20px;overflow:hidden;white-space:nowrap}
+          .wide{width:420px}</style>
+          <main><p class="clip">Questo testo non entra nella scatola.</p>
+          <p class="wide">Test larghezza</p><button>Conferma</button></main>""")
+        base=page.evaluate(LAYOUT_INSPECT_JS)
+        assert base["overflow_documento_px"]>=100
+        assert base["conteggi"].get("testo_ritaglio_potenziale",0)>0
+        page.evaluate(LAYOUT_OVERRIDE_JS,"testo200")
+        after=page.evaluate(LAYOUT_INSPECT_JS)
+        scale=layout_compare37(base,after,"testo200")
+        assert scale["testi_rapporto_font"]["minimo"]>=1.99
+        page.evaluate(LAYOUT_OVERRIDE_JS,"spaziatura")
+        spaced=layout_compare37(after,page.evaluate(LAYOUT_INSPECT_JS),"spaziatura")
+        assert spaced["override_non_raggiunti"]==0
+        # Caso sintetico equivalente al crop h3 eccedente di un pixel.
+        page.set_content('<p style="margin:30px;background:white;color:black">TEST</p>')
+        loc=page.locator("p");cap,geom=fixed_viewport_capture(page,loc,padding=2)
+        meta=loc.evaluate(INDEPENDENT_TEXT_JS)
+        loc.evaluate("(e)=>e.style.setProperty('-webkit-text-fill-color','transparent','important')")
+        measured=page.evaluate(BACKGROUND_RECT_RATIO_JS,{"png":base64.b64encode(cap()).decode("ascii"),
+            "fg":[0,0,0],"rects":meta["rects"],"geometry":geom,"threshold":4.5})
+        assert abs(measured["minimo_base"]["rapporto"]-21)<.01
+        print("SELF-TEST FASE 3.7: crop esteso, overflow, raddoppio font e spaziatura")
+    finally:context.close()
+
 def main():
     OUT.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -1614,6 +1876,8 @@ def main():
             selftest_segments(browser)
             selftest_keyboard(browser)
             selftest_complementary36(browser)
+            selftest_layout37(browser)
+            layout_evidence_budget=Counter()
             evidence_budget=[12,4]
             names=sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html")
             for width,name in [(width,name) for width in (390,1440) for name in names]:
@@ -1659,6 +1923,7 @@ def main():
                 print("RISORSE",name,width,metrics["resource_count"],metrics["transfer_bytes"],"byte",metrics["load_ms"],"ms")
                 record["contrasto_complementare_fase36"]=independent_contrast_audit(page,origin,name,width)
                 record["interazioni_fase36"]=interaction_audit36(page,origin,name,width)
+                record["layout_fase37"]=layout_audit37(ctx,origin,name,width,layout_evidence_budget)
                 ctx.close()
             ctx=browser.new_context()
             for p in OLD:
@@ -1697,6 +1962,8 @@ def main():
     print("FASE 3.5",{k:v for k,v in report["riepilogo_fase35"].items() if k!="riferimento_collaudo17"})
     report["riepilogo_fase36"]=phase36_summary(report)
     print("FASE 3.6",report["riepilogo_fase36"])
+    report["riepilogo_fase37"]=phase37_summary(report)
+    print("FASE 3.7",report["riepilogo_fase37"])
     report["errors"]=errors
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
