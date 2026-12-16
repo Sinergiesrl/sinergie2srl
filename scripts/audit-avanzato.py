@@ -173,12 +173,21 @@ COMPARE_PIXELS_JS = r"""({images,fg,threshold}) => {
     v /= 255; return v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4;
   }).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
   const fl=lum(fg), ratios=[];
-  let core=0, mismatch=0, unstable=0, anomalous=0, worst=null;
+  let core=0, mismatch=0, unstable=0, anomalous=0, edge=0, weak=0, worst=null;
   for(let i=0;i<normal.data.length;i+=4){
     const d=[0,1,2].map(c=>white.data[i+c]-black.data[i+c]);
     if ([0,1,2].some(c=>normal.data[i+c]!==after.data[i+c])) unstable++;
-    if (Math.max(...d)<16) continue;
-    if (Math.min(...d)<16 || Math.max(...d)-Math.min(...d)>12) {anomalous++;continue;}
+    // Il bordo antialias può avere copertura diversa fra canali RGB.
+    // Una differenza positiva rilevabile basta a localizzare il glifo;
+    // non si usa il colore attenuato del bordo come colore del testo.
+    // Rifiutare invece inversioni significative e fondi non stabili.
+    if (Math.min(...d)<-12) {anomalous++;continue;}
+    if (Math.max(...d)<16) {
+      if (Math.max(...d)>0) weak++;
+      if ([0,1,2].some(c=>Math.abs(normal.data[i+c]-bg.data[i+c])>24)) anomalous++;
+      continue;
+    }
+    if (Math.min(...d)<245) edge++;
     if (Math.min(...d)>=245){
       core++;
       if ([0,1,2].some(c=>Math.abs(normal.data[i+c]-fg[c])>12)) mismatch++;
@@ -193,6 +202,7 @@ COMPARE_PIXELS_JS = r"""({images,fg,threshold}) => {
   }
   const detail={pixel_glifo:ratios.length,pixel_nucleo:core,pixel_anomali:anomalous,
     pixel_nucleo_non_coerenti:mismatch,pixel_instabili:unstable,
+    pixel_bordo_antialias:edge,pixel_deboli_esclusi:weak,
     larghezza:normal.width,altezza:normal.height};
   if (unstable || core<5 || mismatch || anomalous || !worst)
     return {...detail,motivo:"maschera, stabilità o colore renderizzato non sufficientemente affidabili"};
@@ -284,11 +294,15 @@ def rendered_summary(report):
         "occorrenze":306,"selettori":66,"immagini_gradienti":204,
         "css_sopra_soglia":2,"verifica_visiva":304,"violazioni_axe":0,"errori":0,
         "pagine_viewport":46,"url_storici":29,"richieste_esterne":0},
+        "riferimento_collaudo_13":{"run":49765540027,"commit":"7974f109341672cf1e2ef130eafc09ffe66ba782",
+            "esito":"failure self-test maschera; controlli statici e browser preesistenti superati",
+            "pixel_nucleo":1217,"pixel_classificati_anomali":1209},
         "target_immagini_gradienti":len(rows),
         "indicazioni":dict(Counter(r.get("indicazione","non misurabile") for r in rows)),
         "motivi_non_misurabili":dict(Counter(r.get("motivo","non specificato") for r in rows if "minimo" not in r)),
         "metodo":"Acquisizioni PNG a scala CSS: maschera glifi bianco/nero, testo trasparente per il fondo, "
-                 "stabilita tra originale e ripristino. Rapporto con colore CSS non arrotondato; "
+                 "stabilita tra originale e ripristino; bordi antialias a copertura positiva inclusi, "
+                 "pixel deboli esclusi e conteggiati. Rapporto con colore CSS non arrotondato; "
                  "minimo sui pixel rilevati. Stato normale, viewport 390/1440, non esaustivo. "
                  "Ricontrollare casi limite, testo misto, simboli, ombre, altri stati e sfondi dinamici."}
 
