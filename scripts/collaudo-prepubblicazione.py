@@ -95,6 +95,15 @@ TARGETS_JS=r"""()=>{
  const visible=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();
  return r.width>0&&r.height>0&&s.visibility==='visible'&&s.display!=='none'&&!e.closest('[inert],[hidden]')};
  const all=[...document.querySelectorAll(selector)].filter(e=>visible(e)&&!e.disabled&&e.tabIndex>=0);
+ const fixedSelector='.guide-breadcrumb a,.guide-return a,.guide-aside-more a,.faq-grid summary,#privacy-check,.parliamone-centered .premium-contact-info a[href^="tel:"],.footer p > a[href^="mailto:"]';
+ const context=e=>{
+  const p=e.closest('p');
+  if(!p||getComputedStyle(e).display!=='inline'||e.tagName!=='A')return null;
+  const walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let parts=[];
+  while(walker.nextNode()){const n=walker.currentNode;if(!n.parentElement.closest('a,button'))parts.push(n.textContent);}
+  const outside=parts.join(' ').replace(/\s+/g,' ').trim();
+  return {testo_non_interattivo:outside.slice(0,200),frase_indicativa:/[a-zA-ZÀ-ÿ]{3,}/.test(outside)};
+ };
  const desc=e=>({tag:e.tagName,id:e.id,classe:String(e.className),testo:(e.getAttribute('aria-label')||e.innerText||e.getAttribute('name')||'').trim().slice(0,100)});
  const targets=all.map(e=>{const r=e.getBoundingClientRect();return {e,r,cx:r.x+r.width/2,cy:r.y+r.height/2,small:r.width<24||r.height<24}});
  const small=targets.filter(t=>t.small).map(t=>{
@@ -104,9 +113,11 @@ TARGETS_JS=r"""()=>{
    return Math.hypot(dx,dy)<12;
   });
   return {...desc(t.e),width:t.r.width,height:t.r.height,vicini:near.map(u=>desc(u.e)),
-          inline:getComputedStyle(t.e).display==='inline',stato:'DA VERIFICARE'};
+          inline:getComputedStyle(t.e).display==='inline',contesto:context(t.e),intervento:t.e.matches(fixedSelector),stato:'DA VERIFICARE'};
  });
- return {totali:targets.length,sotto24:small,nota:'Geometria indicativa; eccezioni inline, equivalenti, agente utente e forme reali da valutare manualmente.'};
+ const corrected=targets.filter(t=>t.e.matches(fixedSelector)).map(t=>({...desc(t.e),width:t.r.width,height:t.r.height,almeno24:!t.small,
+ categoria:t.e.matches('.guide-breadcrumb a,.guide-return a,.guide-aside-more a')?'guide':t.e.matches('.faq-grid summary')?'faq':t.e.matches('#privacy-check')?'checkbox':t.e.matches('.premium-contact-info a')?'contatto':'footer'}));
+ return {totali:targets.length,sotto24:small,interventi_fase42:corrected,nota:'Geometria indicativa; eccezioni inline, equivalenti, agente utente e forme reali da valutare manualmente.'};
 }"""
 PLACEHOLDER_JS=r"""()=>{
  const e=document.querySelector('#message');if(!e)return null;
@@ -343,7 +354,7 @@ def checklist(report):
     (OUT/"checklist-prepubblicazione.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
 
 def main():
-    report={"fase":"4.1","riferimento_collaudo21":{"run":49799759462,"commit":"4e38cd2beb72f5ab2be6944dbcd92d9a6d854b51",
+    report={"fase":"4.2","riferimento_collaudo21":{"run":49799759462,"commit":"4e38cd2beb72f5ab2be6944dbcd92d9a6d854b51",
       "sha256_zip":"dff75804b9b6ac467e3067f8e985e3a4fdd8fcdf1968133255f6d2357223ae2c","sr":104,"faq":32,"scenari_layout":138,"violazioni_axe":0},
       "pages":[],"functional":[],"performance_samples":[],"engine_versions":{},"hard_errors":[],"review":[],"external_requests":[],
       "seo_static":{"sitemap_count":len(SITEMAP),"sitemap_unique":len(SITEMAP)==len(set(SITEMAP)),

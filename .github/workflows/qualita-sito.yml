@@ -35,6 +35,7 @@ jobs:
       - run: python scripts/audit-avanzato.py
       - run: python scripts/collaudo-prepubblicazione.py
       - run: python scripts/riesame-prepubblicazione.py
+      - run: python scripts/validazione-finale.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
@@ -47,5 +48,7 @@ jobs:
             .anteprime-collaudo/checklist-prepubblicazione.md
             .anteprime-collaudo/riesame-fase41.json
             .anteprime-collaudo/registro-wcag-fase41.md
+            .anteprime-collaudo/validazione-finale.json
+            .anteprime-collaudo/checklist-validazione-finale.md
           include-hidden-files: true
           retention-days: 7
