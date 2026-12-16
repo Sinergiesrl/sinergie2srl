@@ -130,6 +130,185 @@ def contrast_summary(report):
                   "overlay, gradienti, focus, hover, selezione, placeholder e resa visiva."
     }
 
+# Fase 3.1 — campionamento del fondo renderizzato dietro i glifi.
+# W3C G18/G145: https://www.w3.org/WAI/WCAG21/Techniques/general/G18
+# Le acquisizioni sono locali, temporanee e non modificano i file del sito.
+import base64
+
+RENDER_CHECK_JS = r"""e => {
+  const s = getComputedStyle(e);
+  const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+  if (!own || e.children.length || e.closest('[aria-hidden="true"]'))
+    return {motivo:"testo misto, simbolo o funzione da verificare separatamente"};
+  if (s.textShadow !== "none" || s.webkitTextStrokeWidth !== "0px")
+    return {motivo:"ombra o contorno del testo: controllo visivo"};
+  if (s.backgroundClip.includes("text") || s.webkitBackgroundClip.includes("text"))
+    return {motivo:"sfondo ritagliato sul testo"};
+  for (let n=e;n;n=n.parentElement) {
+    const a=getComputedStyle(n);
+    if (a.opacity !== "1" || a.filter !== "none" || a.backdropFilter !== "none" ||
+        a.mixBlendMode !== "normal" || a.maskImage !== "none")
+      return {motivo:"compositing non isolabile"};
+    for (const pseudo of ["::before","::after"]) {
+      const ps=getComputedStyle(n,pseudo);
+      if (ps.content !== "none" && ps.content !== "normal" && ps.display !== "none")
+        return {motivo:"pseudo-elemento da verificare"};
+    }
+  }
+  const m=/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(s.webkitTextFillColor);
+  const b=e.getBoundingClientRect();
+  if (!m || s.visibility !== "visible" || !b.width || !b.height ||
+      b.width > 1500 || b.height > 700) return {motivo:"geometria o colore non supportato"};
+  return {fg:m.slice(1).map(Number),font_px:parseFloat(s.fontSize),peso:parseFloat(s.fontWeight)};
+}"""
+
+# Il confronto bianco/nero isola il glifo anche quando il testo originale è invisibile.
+# La cattura trasparente conserva il fondo; le catture originali verificano stabilità.
+COMPARE_PIXELS_JS = r"""({images,fg,threshold}) => {
+  if (images.length !== 5) throw Error("acquisizioni incomplete");
+  const [normal,white,black,bg,after]=images;
+  if (images.some(i=>i.width!==normal.width||i.height!==normal.height))
+    return {motivo:"geometria variata tra acquisizioni"};
+  const lum = c => c.slice(0,3).map(v => {
+    v /= 255; return v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4;
+  }).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const fl=lum(fg), ratios=[];
+  let core=0, mismatch=0, unstable=0, anomalous=0, worst=null;
+  for(let i=0;i<normal.data.length;i+=4){
+    const d=[0,1,2].map(c=>white.data[i+c]-black.data[i+c]);
+    if ([0,1,2].some(c=>normal.data[i+c]!==after.data[i+c])) unstable++;
+    if (Math.max(...d)<16) continue;
+    if (Math.min(...d)<16 || Math.max(...d)-Math.min(...d)>12) {anomalous++;continue;}
+    if (Math.min(...d)>=245){
+      core++;
+      if ([0,1,2].some(c=>Math.abs(normal.data[i+c]-fg[c])>12)) mismatch++;
+    }
+    const rgb=[bg.data[i],bg.data[i+1],bg.data[i+2]];
+    const alpha=bg.data[i+3];
+    if(alpha!==255){anomalous++;continue;}
+    const bl=lum(rgb), ratio=(Math.max(fl,bl)+.05)/(Math.min(fl,bl)+.05);
+    ratios.push(ratio);
+    if (!worst || ratio<worst.rapporto) worst={rapporto:ratio,sfondo_rgb:rgb,
+      x_css:(i/4)%normal.width,y_css:Math.floor(i/4/normal.width)};
+  }
+  const detail={pixel_glifo:ratios.length,pixel_nucleo:core,pixel_anomali:anomalous,
+    pixel_nucleo_non_coerenti:mismatch,pixel_instabili:unstable,
+    larghezza:normal.width,altezza:normal.height};
+  if (unstable || core<5 || mismatch || anomalous || !worst)
+    return {...detail,motivo:"maschera, stabilità o colore renderizzato non sufficientemente affidabili"};
+  ratios.sort((a,b)=>a-b);
+  return {...detail, minimo:worst, massimo:ratios[ratios.length-1],
+    percentile_05:ratios[Math.floor((ratios.length-1)*.05)], soglia_testo:threshold,
+    pixel_sotto_soglia:ratios.filter(r=>r<threshold).length,
+    indicazione:worst.rapporto < threshold ? "campione sotto soglia: prioritario" :
+      "campione sopra soglia: riesame manuale"};
+}"""
+
+DECODE_IMAGES_JS = r"""async ({pngs,fg,threshold}) => {
+  const images=[];
+  for (const png of pngs) {
+    const bytes=Uint8Array.from(atob(png),c=>c.charCodeAt(0));
+    const image=await createImageBitmap(new Blob([bytes],{type:"image/png"}));
+    const canvas=document.createElement("canvas");
+    canvas.width=image.width;canvas.height=image.height;
+    const ctx=canvas.getContext("2d",{willReadFrequently:true});
+    ctx.drawImage(image,0,0);image.close();
+    images.push(ctx.getImageData(0,0,canvas.width,canvas.height));
+  }
+  return (COMPARE_PIXELS_FN)({images,fg,threshold});
+}""".replace("COMPARE_PIXELS_FN",COMPARE_PIXELS_JS)
+
+def rendered_sample(page, target):
+    """Restituisce dati e PNG originali/fondo; mai un esito di conformità."""
+    result={"target":target,"stato_manuale":"DA VERIFICARE"}
+    if len(target)!=1 or not isinstance(target[0],str):
+        return {**result,"motivo":"target non supportato"}, None
+    loc=page.locator(target[0])
+    if loc.count()!=1:
+        return {**result,"motivo":"target assente o ambiguo"}, None
+    loc.scroll_into_view_if_needed(timeout=5000)
+    config=loc.evaluate(RENDER_CHECK_JS)
+    if "motivo" in config:
+        return {**result,**config}, None
+    fg=config["fg"]
+    threshold=3 if config["font_px"]>=24 or (config["font_px"]>=56/3 and config["peso"]>=700) else 4.5
+    original_style=loc.get_attribute("style")
+    def capture():
+        return loc.screenshot(timeout=5000, animations="disabled", scale="css", caret="hide")
+    normal=capture()
+    try:
+        # Non cambiare 'color': gli sfondi o bordi currentColor devono restare identici.
+        loc.evaluate("(e)=>e.style.setProperty('transition','none','important')")
+        captures=[]
+        for color in ("rgb(255,255,255)","rgb(0,0,0)","transparent"):
+            loc.evaluate("(e,c)=>e.style.setProperty('-webkit-text-fill-color',c,'important')",color)
+            captures.append(capture())
+    finally:
+        loc.evaluate("(e,v)=>{if(v===null)e.removeAttribute('style');else e.setAttribute('style',v)}",original_style)
+    after=capture()
+    pngs=[normal,*captures,after]
+    evidence=page.evaluate(DECODE_IMAGES_JS,{"pngs":[base64.b64encode(x).decode("ascii") for x in pngs],
+                                            "fg":fg,"threshold":threshold})
+    return {**result,"testo_rgb":fg,**evidence}, (normal,captures[2])
+
+def rendered_diagnostics(page, rows, evidence_prefix, budget):
+    results=[]
+    for row in rows:
+        if "immagine/gradiente" not in row.get("motivo",""):
+            continue
+        target=row["target"]
+        try:
+            result,pngs=rendered_sample(page,target)
+            if pngs and "minimo" in result:
+                # Conservare un massimo di 12 coppie prioritarie e 4 di controllo.
+                below=result["indicazione"].startswith("campione sotto")
+                slot=0 if below else 1
+                if budget[slot]>0:
+                    budget[slot]-=1
+                    prefix=f"contrasto-{evidence_prefix}-{len(results)+1:03d}"
+                    filenames=[prefix+"-originale.png",prefix+"-sfondo.png"]
+                    for filename,png in zip(filenames,pngs):
+                        (OUT/filename).write_bytes(png)
+                    result["evidenze_png"]=filenames
+            results.append(result)
+        except Exception as exc:
+            results.append({"target":target,"stato_manuale":"DA VERIFICARE",
+                            "motivo":"campionamento non riuscito: "+type(exc).__name__})
+    return results
+
+def rendered_summary(report):
+    rows=[r for p in report["pages"] for r in p.get("campioni_sfondo_fase31",[])]
+    return {"riferimento_collaudo_12":{"run":49763499014,
+        "commit":"0dcee61bda321934deb2e5a811b9b0f196cb0279",
+        "sha256_zip":"d6368f7526a53c31c2675704a117855c7b37922fc8efd8018e803a016ad09ff1",
+        "occorrenze":306,"selettori":66,"immagini_gradienti":204,
+        "css_sopra_soglia":2,"verifica_visiva":304,"violazioni_axe":0,"errori":0,
+        "pagine_viewport":46,"url_storici":29,"richieste_esterne":0},
+        "target_immagini_gradienti":len(rows),
+        "indicazioni":dict(Counter(r.get("indicazione","non misurabile") for r in rows)),
+        "motivi_non_misurabili":dict(Counter(r.get("motivo","non specificato") for r in rows if "minimo" not in r)),
+        "metodo":"Acquisizioni PNG a scala CSS: maschera glifi bianco/nero, testo trasparente per il fondo, "
+                 "stabilita tra originale e ripristino. Rapporto con colore CSS non arrotondato; "
+                 "minimo sui pixel rilevati. Stato normale, viewport 390/1440, non esaustivo. "
+                 "Ricontrollare casi limite, testo misto, simboli, ombre, altri stati e sfondi dinamici."}
+
+def selftest_rendered(browser):
+    context=browser.new_context(viewport={"width":390,"height":844},reduced_motion="reduce")
+    try:
+        page=context.new_page()
+        page.set_content("""<style>p{font:700 26px Arial;padding:12px;
+        background:linear-gradient(white,white);margin:10px}
+        #ok{color:black} #low{color:white}</style>
+        <p id="ok">TESTO LEGGIBILE</p><p id="low">TESTO INVISIBILE</p>""")
+        page.evaluate("document.fonts.ready")
+        for selector,expected in (("#ok",21),("#low",1)):
+            data,_=rendered_sample(page,[selector])
+            if abs(data.get("minimo",{}).get("rapporto",-1)-expected)>0.01:
+                raise RuntimeError("Self-test campionamento non valido: "+selector+" "+str(data))
+        print("SELF-TEST FASE 3.1: rapporti 21:1 e 1:1 verificati")
+    finally:
+        context.close()
+
 def main():
     OUT.mkdir(exist_ok=True)
     server = ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
@@ -140,6 +319,8 @@ def main():
     try:
         with sync_playwright() as pw:
             browser=pw.chromium.launch()
+            selftest_rendered(browser)
+            evidence_budget=[12,4]
             names=sorted(p.name for p in ROOT.glob("*.html") if p.name!="promozioni.html")
             for width,name in [(width,name) for width in (390,1440) for name in names]:
                 ctx=browser.new_context(viewport={"width":width,"height":844},reduced_motion="reduce")
@@ -162,8 +343,10 @@ def main():
                     const r=await axe.run({runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}});
                     return {violations:r.violations.map(v=>({id:v.id,impact:v.impact,nodes:v.nodes.map(n=>({target:n.target,summary:n.failureSummary}))})),incomplete:r.incomplete.map(v=>({id:v.id,nodes:v.nodes.length,targets:v.nodes.map(n=>n.target)}))};
                 }""")
+                diagnostics=contrast_diagnostics(page, axe)
+                samples=rendered_diagnostics(page,diagnostics,f"{Path(name).stem}-{width}",evidence_budget)
                 report["pages"].append({"page":name,"viewport":width,"axe":axe,"metrics":metrics,
-                                        "diagnostica_contrasto":contrast_diagnostics(page, axe)})
+                                        "diagnostica_contrasto":diagnostics,"campioni_sfondo_fase31":samples})
                 if not {"DM Sans","Manrope"}.issubset(set(metrics["fonts"])): errors.append(f"{name} {width}: font locali non caricati")
                 if not any(r["path"].endswith(".woff2") for r in metrics["font_resources"]): errors.append(f"{name} {width}: font WOFF2 non caricati")
                 unsafe=page.locator('a[target="_blank"]').evaluate_all("""links => links.filter(a=>!a.relList.contains("noopener")&&!a.relList.contains("noreferrer")).length""")
@@ -194,6 +377,8 @@ def main():
     report["errors"]=errors
     report["riepilogo_contrasto_fase3"]=contrast_summary(report)
     print("DIAGNOSTICA CONTRASTO",report["riepilogo_contrasto_fase3"]["indicazioni"])
+    report["riepilogo_sfondo_fase31"]=rendered_summary(report)
+    print("CAMPIONAMENTO SFONDO",report["riepilogo_sfondo_fase31"]["indicazioni"])
     (OUT/"audit-avanzato.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     write_manual_review(report)
     print("AUDIT",len(report["pages"]),"pagine;",len(report["old_urls"]),"URL storici;",len(report["external_requests"]),"richieste esterne;",report["accessibility_violations"],"violazioni axe per pagina/regola")
